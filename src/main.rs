@@ -30,6 +30,7 @@ mod cmds4;
 mod db;
 mod index;
 mod listing;
+mod lift;
 mod mcp;
 mod model;
 mod pe;
@@ -355,7 +356,10 @@ const HELP: &str = "commands (addresses: 0xRVA, sub_RVA, a name, or a byte signa
   vt <addr> [n]                      vtable slots with their targets
   find <sig>                         signature matches
   name <addr> <name> | names         name an address (saved under tools/rdis/names) | list the names
-  sec                                sections";
+  sec                                sections
+  lift0 <addr>                       instruction-by-instruction explicit-state C++ translation to docs/progress/lift/<rva>_lift0.cpp
+  lift1 <addr>                       lift0 + control-flow structuring (if/loops via dominators) to docs/progress/lift/<rva>_lift1.cpp
+  lift2 <addr>                       lift1 + types/names from facts (struct/fld) with DECISIONS block to docs/progress/lift/<rva>_lift2.cpp";
 
 pub fn run(ctx: &mut Ctx, line: &str) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_inner(ctx, line))).is_err() { println!("{}", serde_json::json!({"error": format!("internal error while running '{}'; the analysis could not complete, so nothing is claimed", line)})); }
@@ -445,6 +449,9 @@ fn run_inner(ctx: &mut Ctx, line: &str) {
             "vt" => { let n = rest.get(1).and_then(|t| t.parse().ok()).unwrap_or(32usize); let a = resolve(ctx, &rest[..1.min(rest.len())])?; cmd_vt(ctx, a, n); }
             "find" => { let hits = find_sig(ctx, &rest.join(" ")); for h in hits.iter().take(max) { println!("{:x}  {}", h, func_label(ctx, *h)); } println!("-- {} hit(s)", hits.len()); }
             "name" => { let a = resolve(ctx, &rest[..1.min(rest.len())])?; cmd_name(ctx, a, rest.get(1).ok_or("name needs a name")?); }
+            "lift0" => { let a = resolve(ctx, &rest)?; lift::cmd_lift0(ctx, a)?; }
+            "lift1" => { let a = resolve(ctx, &rest)?; lift::cmd_lift1(ctx, a)?; }
+            "lift2" => { let a = resolve(ctx, &rest)?; lift::cmd_lift2(ctx, a)?; }
             other => return Err(format!("unknown command '{}' (help)", other)),
         }
         Ok(())
@@ -462,7 +469,7 @@ fn main() {
     if args.is_empty() { eprintln!("usage: rdis <exe> [-c \"cmd; cmd\" | cmd args...]   (rdis <exe> then `help`)"); std::process::exit(2); }
     let mut ctx = load(&args[0]);
     if args.len() > 1 { PRETTY.store(false, std::sync::atomic::Ordering::Relaxed); }
-    const CMDS: [&str; 63] = ["gobj", "ptables", "structm", "struct-from-fn", "worklist", "observe", "portfacts", "port", "abi", "sigcheck", "mksig", "hookpoints", "flow", "contradict", "surprises", "corroborate", "investigate", "recipes", "bench", "needs", "decide", "choke", "common", "uses", "anchors", "comps", "sum", "cfg", "gates", "path", "reach", "classes", "class", "vslot", "vcalls", "rw", "struct", "system", "assert", "retract", "contest", "facts", "why", "audit", "info", "fn", "ptr", "comp", "dis", "xr", "callers", "callees", "str", "fld", "imm", "vt", "find", "name", "names", "sec", "help", "?", "walk"];
+    const CMDS: [&str; 66] = ["gobj", "ptables", "structm", "struct-from-fn", "worklist", "observe", "portfacts", "port", "abi", "sigcheck", "mksig", "hookpoints", "flow", "contradict", "surprises", "corroborate", "investigate", "recipes", "bench", "needs", "decide", "choke", "common", "uses", "anchors", "comps", "sum", "cfg", "gates", "path", "reach", "classes", "class", "vslot", "vcalls", "rw", "struct", "system", "assert", "retract", "contest", "facts", "why", "audit", "info", "fn", "ptr", "comp", "dis", "xr", "callers", "callees", "str", "fld", "imm", "vt", "find", "name", "names", "sec", "help", "?", "walk", "lift0", "lift1", "lift2"];
     if args.len() == 2 && args[1] == "--mcp" {
         PRETTY.store(false, std::sync::atomic::Ordering::Relaxed);
         mcp::serve(&mut ctx);
