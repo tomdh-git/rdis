@@ -29,3 +29,5 @@ names/temp.facts.jsonl
 
 # Distribution bundles
 dist/
+# A checkout of anthropics/rattle
+upstream/

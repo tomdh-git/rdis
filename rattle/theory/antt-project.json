@@ -1,0 +1,5 @@
+{
+  "name": "RdisTheory",
+  "mounts": { "std": "../../upstream/antt/lib", "native": "../../upstream/antt/lib/native" },
+  "native-extensions": ["nat"]
+}

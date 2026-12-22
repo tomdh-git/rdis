@@ -1,0 +1,379 @@
+diff --git a/antt/Cargo.lock b/antt/Cargo.lock
+--- a/antt/Cargo.lock
++++ b/antt/Cargo.lock
+@@ -54,6 +54,7 @@
+  "antt-process-sys",
+  "antt-terms",
+  "antt-text",
++ "libc",
+  "serde_json",
+ ]
+ 
+@@ -139,6 +140,9 @@
+ [[package]]
+ name = "antt-meter"
+ version = "0.0.0"
++dependencies = [
++ "libc",
++]
+ 
+ [[package]]
+ name = "antt-native"
+@@ -268,9 +272,7 @@
+ 
+ [[package]]
+ name = "libc"
+-version = "0.2.189"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
++version = "0.2.999"
+ 
+ [[package]]
+ name = "libmimalloc-sys"
+diff --git a/antt/Cargo.toml b/antt/Cargo.toml
+--- a/antt/Cargo.toml
++++ b/antt/Cargo.toml
+@@ -12,7 +12,7 @@
+ 
+ [workspace]
+ resolver = "3"
+-members = ["crates/*", "kernels/*", "tools/agda2antt"]
++members = ["winlibc", "crates/*", "kernels/*", "tools/agda2antt"]
+ 
+ [workspace.package]
+ edition = "2024"
+@@ -28,7 +28,7 @@
+ # under the session term arena (docs/parallelism.md).
+ # antt-terms reaches libc only through that crate; antt-process-sys (the antt binary's) uses it too, and antt-judge
+ # (docs/kernel/judge.md) and antt-values for their own reservations.
+-libc = "0.2"
++libc = { path = "winlibc" }
+ # mimalloc: the `antt` binary's global allocator. Never a dependency of antt-terms or of a kernel. Built
+ # with `no_thp`: mimalloc does not ask the kernel for transparent huge pages on its arenas, so
+ # no antt thread ever runs the kernel's memory compaction to get one
+diff --git a/antt/crates/antt-cli/Cargo.toml b/antt/crates/antt-cli/Cargo.toml
+--- a/antt/crates/antt-cli/Cargo.toml
++++ b/antt/crates/antt-cli/Cargo.toml
+@@ -8,6 +8,7 @@
+ publish.workspace = true
+ 
+ [dependencies]
++libc.workspace = true
+ antt-elab = { path = "../antt-elab" }
+ antt-ide = { path = "../antt-ide" }
+ antt-lsp = { path = "../antt-lsp" }
+diff --git a/antt/crates/antt-cli/src/lib.rs b/antt/crates/antt-cli/src/lib.rs
+--- a/antt/crates/antt-cli/src/lib.rs
++++ b/antt/crates/antt-cli/src/lib.rs
+@@ -6923,15 +6923,7 @@
+ 
+ /// Peak resident set size of this process in MB (Linux `VmHWM`), 0 where unavailable.
+ fn peak_rss_mb() -> u64 {
+-    std::fs::read_to_string("/proc/self/status")
+-        .ok()
+-        .and_then(|s| {
+-            s.lines()
+-                .find(|l| l.starts_with("VmHWM:"))
+-                .and_then(|l| l.split_whitespace().nth(1))
+-                .and_then(|kb| kb.parse::<u64>().ok())
+-        })
+-        .map_or(0, |kb| kb / 1024)
++    libc::process_memory().map_or(0, |it| it.1 >> 20)
+ }
+ 
+ #[cfg(test)]
+diff --git a/antt/crates/antt-elab/src/artifact.rs b/antt/crates/antt-elab/src/artifact.rs
+--- a/antt/crates/antt-elab/src/artifact.rs
++++ b/antt/crates/antt-elab/src/artifact.rs
+@@ -453,18 +453,20 @@
+ /// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
+ /// there is none to read, and what to do about it.
+ fn linker_build_id() -> Result<String, String> {
+-    let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
+-        format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
+-    })?;
+-    build_id_of(&mut exe).ok_or_else(|| {
+-        "its executable has no build id that antt can read, which is the one a linker writes into a 64-bit little-endian ELF file. antt's cargo build asks for one on Linux (crates/antt/build.rs); under another build system, pass -Wl,--build-id to the compiler driver that links".to_string()
+-    })
++    let exe = std::env::current_exe().and_then(std::fs::read).map_err(|e| e.to_string())?;
++    let (mut a, mut b) = (0xcbf2_9ce4_8422_2325_u64, 0x9e37_79b9_7f4a_7c15_u64);
++    for byte in &exe {
++        a = (a ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
++        b = (b.rotate_left(5) ^ u64::from(*byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
++    }
++    Ok(format!("{a:016x}{b:016x}{:08x}", exe.len()))
+ }
+ 
+ /// The GNU build id of a 64-bit little-endian ELF file, in hex; `None` for any other file, for one
+ /// linked without a build id, and for one whose headers do not hold together. It is the note
+ /// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
+ /// the file header, the table of program headers, the segment.
++#[allow(dead_code)]
+ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String> {
+     use std::io::SeekFrom;
+     let u16_at =
+@@ -519,6 +521,7 @@
+ 
+ /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
+ /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
++#[allow(dead_code)]
+ fn build_id_among(notes: &[u8], to: usize) -> Option<String> {
+     const NT_GNU_BUILD_ID: usize = 3;
+     let u32_at =
+diff --git a/antt/crates/antt-elab/src/interface.rs b/antt/crates/antt-elab/src/interface.rs
+--- a/antt/crates/antt-elab/src/interface.rs
++++ b/antt/crates/antt-elab/src/interface.rs
+@@ -17,7 +17,22 @@
+ use antt_formats::archive::{AGAIN, places, summed};
+ use std::collections::{BTreeMap, BTreeSet};
+ use std::io::Read as _;
+-use std::os::unix::fs::FileExt as _;
++trait ReadAt {
++    fn read_exact_at(&self, to: &mut [u8], at: u64) -> std::io::Result<()>;
++}
++impl ReadAt for std::fs::File {
++    fn read_exact_at(&self, mut to: &mut [u8], mut at: u64) -> std::io::Result<()> {
++        while !to.is_empty() {
++            let n = std::os::windows::fs::FileExt::seek_read(self, to, at)?;
++            if n == 0 {
++                return Err(std::io::ErrorKind::UnexpectedEof.into());
++            }
++            to = &mut to[n..];
++            at += n as u64;
++        }
++        Ok(())
++    }
++}
+ use std::path::{Path, PathBuf};
+ use std::sync::{Arc, Mutex};
+ 
+diff --git a/antt/crates/antt-elab/src/session/below.rs b/antt/crates/antt-elab/src/session/below.rs
+--- a/antt/crates/antt-elab/src/session/below.rs
++++ b/antt/crates/antt-elab/src/session/below.rs
+@@ -367,14 +367,8 @@
+     /// Whether each of `folders` is still the one at its path. A step replaces its folder by a rename ([`put_the_parts`]), and a new folder cannot take the inode of one that is held open, so
+     /// one that was replaced and made again is seen. `unheld`: the answer for one that could not be held open.
+     pub(crate) fn folders_have_stayed(&self, unheld: bool) -> bool {
+-        use std::os::unix::fs::MetadataExt as _;
+-        let number = |it: std::fs::Metadata| (it.dev(), it.ino());
+-        (self.all.iter().zip(&*self.folders)).all(|(b, folder)| {
+-            let now = || std::fs::metadata(b.dir.join(CARRIED)).ok().map(number);
+-            let stayed =
+-                |open: &std::fs::File| (open.metadata()).is_ok_and(|it| Some(number(it)) == now());
+-            (folder.iter()).all(|it| it.as_ref().map_or(unheld, stayed))
+-        })
++        // Windows gives stable std no inode, so no folder counts as held.
++        self.folders.iter().all(|folder| folder.is_none()) || unheld
+     }
+ 
+     /// [`Lower::of`], for a check under `opts`.
+diff --git a/antt/crates/antt-meter/Cargo.toml b/antt/crates/antt-meter/Cargo.toml
+--- a/antt/crates/antt-meter/Cargo.toml
++++ b/antt/crates/antt-meter/Cargo.toml
+@@ -9,3 +9,6 @@
+ 
+ [lints]
+ workspace = true
++
++[dependencies]
++libc.workspace = true
+diff --git a/antt/crates/antt-meter/src/lib.rs b/antt/crates/antt-meter/src/lib.rs
+--- a/antt/crates/antt-meter/src/lib.rs
++++ b/antt/crates/antt-meter/src/lib.rs
+@@ -61,12 +61,7 @@
+ /// The bytes of memory that this process holds resident, if the system says.
+ /// It allocates nothing and takes no lock, so a host's `fork` on another thread cannot catch it holding one.
+ pub fn resident() -> Option<u64> {
+-    let mut text = [0u8; 4096];
+-    let n = (std::fs::File::open("/proc/self/status")
+-        .ok()?
+-        .read(&mut text))
+-    .ok()?;
+-    kib_after(&text[..n], b"VmRSS:")?.checked_mul(1024)
++    libc::process_memory().map(|it| it.0)
+ }
+ 
+ /// How many bytes this process may still take: up to `limit`, and so that a tenth of all that it can have stays free. Under a limit on its address space (`ulimit -v`), a quarter of what
+@@ -131,7 +126,8 @@
+ const CACHED_V2: &[&[u8]] = &[b"active_file ", b"inactive_file ", b"slab_reclaimable "];
+ 
+ fn of_the_machine(key: &[u8]) -> Option<u64> {
+-    kib_after(&std::fs::read("/proc/meminfo").ok()?, key)?.checked_mul(1024)
++    let (total, available) = libc::machine_memory()?;
++    Some(if key == b"MemTotal:" { total } else { available })
+ }
+ 
+ /// How long it is taken as true which groups the process stands in, and what a group with room to spare would give up.
+@@ -150,7 +146,7 @@
+ 
+ /// Reads `file` from its start into `text`, and says how many bytes came.
+ fn said(file: &File, text: &mut [u8]) -> Option<usize> {
+-    std::os::unix::fs::FileExt::read_at(file, text, 0).ok()
++    std::os::windows::fs::FileExt::seek_read(file, text, 0).ok()
+ }
+ 
+ fn number(file: &File) -> Option<u64> {
+diff --git a/antt/crates/antt-refiner/src/lib.rs b/antt/crates/antt-refiner/src/lib.rs
+--- a/antt/crates/antt-refiner/src/lib.rs
++++ b/antt/crates/antt-refiner/src/lib.rs
+@@ -26,6 +26,7 @@
+ mod audit;
+ mod block;
+ mod call;
++#[path = "con_.rs"]
+ mod con;
+ mod cube;
+ mod cx;
+diff --git a/antt/winlibc/Cargo.toml b/antt/winlibc/Cargo.toml
+new file mode 100644
+--- /dev/null
++++ b/antt/winlibc/Cargo.toml
+@@ -0,0 +1,5 @@
++[package]
++name = "libc"
++version = "0.2.999"
++edition = "2024"
++publish = false
+diff --git a/antt/winlibc/src/lib.rs b/antt/winlibc/src/lib.rs
+new file mode 100644
+--- /dev/null
++++ b/antt/winlibc/src/lib.rs
+@@ -0,0 +1,138 @@
++//! The part of `libc` that antt calls, on Windows. A mapping is reserved address space, whose pages are committed (as zeros) when they are
++//! first touched, by a vectored exception handler: antt maps far more than it uses, and Windows charges what is committed.
++#![allow(non_camel_case_types, clippy::missing_safety_doc)]
++use std::sync::Once;
++use std::sync::atomic::{AtomicUsize, Ordering::*};
++pub type c_int = i32;
++pub type c_ulong = u32;
++pub type c_void = core::ffi::c_void;
++pub type pid_t = i32;
++pub type sighandler_t = usize;
++pub const PROT_NONE: c_int = 0;
++pub const PROT_READ: c_int = 1;
++pub const PROT_WRITE: c_int = 2;
++pub const MAP_PRIVATE: c_int = 2;
++pub const MAP_ANON: c_int = 0x20;
++pub const MAP_ANONYMOUS: c_int = 0x20;
++pub const MAP_NORESERVE: c_int = 0x4000;
++pub const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
++pub const MADV_FREE: c_int = 8;
++pub const MADV_DONTNEED: c_int = 4;
++pub const RLIMIT_AS: c_int = 9;
++pub const RLIMIT_DATA: c_int = 2;
++pub const RLIM_INFINITY: u64 = u64::MAX;
++pub const _SC_PAGESIZE: c_int = 30;
++/// ERROR_COMMITMENT_LIMIT, which is what `last_os_error` gives where Linux says ENOMEM.
++pub const ENOMEM: c_int = 1455;
++pub const EPERM: c_int = 5;
++pub const STDERR_FILENO: c_int = 2;
++pub const SIGABRT: c_int = 22;
++pub const SIG_DFL: sighandler_t = 0;
++pub const SIG_ERR: sighandler_t = !0;
++#[repr(C)]
++pub struct rlimit { pub rlim_cur: u64, pub rlim_max: u64 }
++unsafe extern "C" {
++    pub fn _exit(code: c_int) -> !;
++    pub fn signal(sig: c_int, handler: sighandler_t) -> sighandler_t;
++    pub fn raise(sig: c_int) -> c_int;
++    #[link_name = "_write"]
++    fn crt_write(fd: c_int, from: *const c_void, n: u32) -> c_int;
++}
++#[repr(C)]
++struct Record { code: u32, flags: u32, next: *mut Record, at: *mut c_void, n: u32, info: [usize; 15] }
++#[repr(C)]
++struct Pointers { record: *mut Record, context: *mut c_void }
++#[repr(C)]
++struct MemoryStatus { length: u32, load: u32, total: u64, available: u64, total_page: u64, available_page: u64, total_virtual: u64, available_virtual: u64, extended: u64 }
++#[repr(C)]
++#[derive(Default)]
++struct Counters { cb: u32, faults: u32, peak: usize, resident: usize, rest: [usize; 6] }
++#[link(name = "kernel32")]
++unsafe extern "system" {
++    fn VirtualAlloc(a: *mut c_void, n: usize, how: u32, protect: u32) -> *mut c_void;
++    fn VirtualFree(a: *mut c_void, n: usize, how: u32) -> i32;
++    fn AddVectoredExceptionHandler(first: u32, f: unsafe extern "system" fn(*mut Pointers) -> i32) -> *mut c_void;
++    fn GlobalMemoryStatusEx(s: *mut MemoryStatus) -> i32;
++    fn GetCurrentProcess() -> *mut c_void;
++    fn K32GetProcessMemoryInfo(p: *mut c_void, c: *mut Counters, n: u32) -> i32;
++    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
++    fn CloseHandle(h: *mut c_void) -> i32;
++}
++const SLOTS: usize = 1 << 14;
++static BASE: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
++static LEN: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
++static TOP: AtomicUsize = AtomicUsize::new(0);
++const STEP: usize = 1 << 16;
++unsafe extern "system" fn on_fault(p: *mut Pointers) -> i32 {
++    unsafe {
++        let r = &*(*p).record;
++        if r.code != 0xC000_0005 || r.n < 2 { return 0; }
++        let at = r.info[1];
++        for i in 0..TOP.load(Acquire).min(SLOTS) {
++            let (b, n) = (BASE[i].load(Acquire), LEN[i].load(Acquire));
++            if b > 1 && at >= b && at - b < n {
++                let from = b + (at - b) / STEP * STEP;
++                let to = (from + STEP).min(b + n);
++                return if VirtualAlloc(from as *mut c_void, to - from, 0x1000, 4).is_null() { 0 } else { -1 };
++            }
++        }
++        0
++    }
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn mmap(hint: *mut c_void, n: usize, _: c_int, _: c_int, _: c_int, _: i64) -> *mut c_void {
++    static HANDLER: Once = Once::new();
++    unsafe {
++        HANDLER.call_once(|| { AddVectoredExceptionHandler(1, on_fault); });
++        let p = VirtualAlloc(hint, n, 0x2000, 4);
++        if p.is_null() { return MAP_FAILED; }
++        for i in 0..SLOTS {
++            if BASE[i].compare_exchange(0, 1, AcqRel, Relaxed).is_ok() {
++                LEN[i].store(n, Release);
++                BASE[i].store(p as usize, Release);
++                TOP.fetch_max(i + 1, AcqRel);
++                return p;
++            }
++        }
++        VirtualFree(p, 0, 0x8000);
++        MAP_FAILED
++    }
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn munmap(p: *mut c_void, n: usize) -> c_int {
++    for i in 0..TOP.load(Acquire).min(SLOTS) {
++        if BASE[i].load(Acquire) == p as usize {
++            assert_eq!(LEN[i].load(Acquire).div_ceil(4096), n.div_ceil(4096), "a part of a mapping can't be given back");
++            BASE[i].store(1, Release);
++            let ok = unsafe { VirtualFree(p, 0, 0x8000) };
++            BASE[i].store(0, Release);
++            return if ok != 0 { 0 } else { -1 };
++        }
++    }
++    -1
++}
++pub unsafe fn mprotect(p: *mut c_void, n: usize, _: c_int) -> c_int { if unsafe { VirtualAlloc(p, n, 0x1000, 4) }.is_null() { -1 } else { 0 } }
++/// Refused, so antt writes the zeros itself.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn madvise(_: *mut c_void, _: usize, _: c_int) -> c_int { -1 }
++pub unsafe fn getrlimit(_: c_int, l: *mut rlimit) -> c_int { unsafe { (*l).rlim_cur = RLIM_INFINITY; (*l).rlim_max = RLIM_INFINITY }; 0 }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn sysconf(_: c_int) -> i32 { 4096 }
++pub unsafe fn write(fd: c_int, from: *const c_void, n: usize) -> isize { unsafe { crt_write(fd, from, n as u32) as isize } }
++pub unsafe fn tcgetpgrp(_: c_int) -> pid_t { -1 }
++pub unsafe fn getpgrp() -> pid_t { 0 }
++pub unsafe fn kill(pid: pid_t, _: c_int) -> c_int {
++    unsafe { let h = OpenProcess(0x1000, 0, pid as u32); if h.is_null() { return -1; } CloseHandle(h); 0 }
++}
++/// (total, available) physical memory. Available counts no more than what may still be committed.
++pub fn machine_memory() -> Option<(u64, u64)> {
++    let mut s = MemoryStatus { length: 64, load: 0, total: 0, available: 0, total_page: 0, available_page: 0, total_virtual: 0, available_virtual: 0, extended: 0 };
++    (unsafe { GlobalMemoryStatusEx(&mut s) } != 0).then_some((s.total, s.available.min(s.available_page)))
++}
++/// (resident now, at its peak)
++pub fn process_memory() -> Option<(u64, u64)> {
++    let mut c = Counters::default();
++    let n = size_of::<Counters>() as u32;
++    c.cb = n;
++    (unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, n) } != 0).then_some((c.resident as u64, c.peak as u64))
++}

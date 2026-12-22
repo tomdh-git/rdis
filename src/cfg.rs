@@ -4,6 +4,9 @@
 //  * every edge is read from an instruction (fallthrough, jcc, jmp) or from a jump table whose entries were read from the image;
 //  * a call is assumed to return (an over-approximation of the real paths: it can only ADD edges, so "necessary edge" answers stay sound);
 //  * an indirect jmp that is not a recognised jump table is recorded in `unresolved`, never guessed.
+#[path = "dom.rs"]
+mod dom;
+
 use crate::Ctx;
 use iced_x86::{ConditionCode, FlowControl, Instruction, Mnemonic, OpKind, Register};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -33,6 +36,7 @@ pub struct Cfg {
     pub unresolved: Vec<(u32, String)>,
     pub switches: Vec<Switch>,
     pub need: BTreeSet<u32>, // jump-table targets that were not block leaders yet (the builder re-runs with them)
+    flow: std::cell::OnceCell<Flow>,
 }
 
 impl Cfg {
@@ -68,22 +72,47 @@ impl Cfg {
     // Does block `a` dominate block `b` (every entry->b path passes through a)?
     pub fn dominates(&self, a: u32, b: u32) -> bool {
         if a == b { return true; }
-        self.reach_without(b, None, None) && !self.reach_without(b, None, Some(a))
+        let f = self.flow();
+        match (f.index(a), f.index(b)) { (Some(x), Some(y)) => f.dom.dominates(x, y), _ => false }
     }
 
     // The conditional edges whose removal makes `b` unreachable: necessary conditions for reaching it (exact on this CFG).
     pub fn gates(&self, b: u32) -> Vec<(u32, usize)> {
-        let mut out = vec![];
-        if !self.reach_without(b, None, None) { return out; }
-        for (bs, blk) in &self.blocks {
-            if blk.succ.len() < 2 { continue; }
-            for (i, e) in blk.succ.iter().enumerate() {
-                if e.outside { continue; }
-                if !self.reach_without(b, Some((*bs, i)), None) { out.push((*bs, i)); }
-            }
-        }
+        let f = self.flow();
+        let Some(t) = f.index(b) else { return vec![] };
+        let mut out: Vec<(u32, usize)> = f.dom.cut_edges(t).filter_map(|e| {
+            let (from, i) = f.edges[e];
+            let start = f.starts[from as usize];
+            (self.blocks[&start].succ.len() >= 2).then_some((start, i as usize))
+        }).collect();
+        out.sort_unstable();
         out
     }
+
+    // The dominator tree, built once per graph. Every change to a block's successors goes through `rebuild_preds`, which drops it.
+    fn flow(&self) -> &Flow {
+        self.flow.get_or_init(|| {
+            let starts: Vec<u32> = self.blocks.keys().copied().collect();
+            let mut edges = vec![];
+            let mut pairs = vec![];
+            for (n, b) in self.blocks.values().enumerate() {
+                for (i, e) in b.succ.iter().enumerate() {
+                    if e.outside { continue; }
+                    if let Ok(t) = starts.binary_search(&e.to) { edges.push((n as u32, i as u32)); pairs.push((n as u32, t as u32)); }
+                }
+            }
+            let entry = starts.binary_search(&self.begin).ok().map(|i| i as u32);
+            let dom = dom::Dom::new(starts.len(), entry, &pairs);
+            Flow { starts, edges, dom }
+        })
+    }
+}
+
+// The graph with blocks numbered in address order. `edges[e]` is (block number, index into its `succ`) of the dominator tree's edge `e`.
+struct Flow { starts: Vec<u32>, edges: Vec<(u32, u32)>, dom: dom::Dom }
+
+impl Flow {
+    fn index(&self, start: u32) -> Option<u32> { self.starts.binary_search(&start).ok().map(|i| i as u32) }
 }
 
 fn in_ranges(r: &[(u32, u32)], x: u32) -> bool { r.iter().any(|p| x >= p.0 && x < p.1) }
@@ -146,7 +175,7 @@ fn build_inner(ctx: &Ctx, begin: u32, extra: &BTreeSet<u32>) -> Cfg {
         blocks.insert(start, Block { start, end: ins[last].next_ip() as u32, first, last, succ: vec![], term_ip: ins[last].ip() as u32 });
         n = last + 1;
     }
-    let mut cfg = Cfg { begin, end: ranges.last().unwrap().1, ranges, heuristic_extent: heur, ins, blocks, preds: HashMap::new(), tail_calls: vec![], tail_ind: vec![], unresolved: vec![], switches: vec![], need: BTreeSet::new() };
+    let mut cfg = Cfg { begin, end: ranges.last().unwrap().1, ranges, heuristic_extent: heur, ins, blocks, preds: HashMap::new(), tail_calls: vec![], tail_ind: vec![], unresolved: vec![], switches: vec![], need: BTreeSet::new(), flow: std::cell::OnceCell::new() };
     // edges
     let starts: Vec<u32> = cfg.blocks.keys().copied().collect();
     let mut switch_jobs: Vec<u32> = vec![];
@@ -199,6 +228,7 @@ impl Cfg {
         let mut p: HashMap<u32, Vec<(u32, usize)>> = HashMap::new();
         for (s, b) in &self.blocks { for (i, e) in b.succ.iter().enumerate() { if !e.outside { p.entry(e.to).or_default().push((*s, i)); } } }
         self.preds = p;
+        self.flow = std::cell::OnceCell::new();
     }
 
     // The unique instruction that defines `reg` on every path reaching the start of block `bs` (none of the paths may call, for volatile regs, or reach the entry undefined).
@@ -369,4 +399,67 @@ impl Cfg {
 pub fn cc_text(cc: ConditionCode) -> &'static str {
     use ConditionCode::*;
     match cc { e => "==", ne => "!=", l => "<s", ge => ">=s", le => "<=s", g => ">s", b => "<u", ae => ">=u", be => "<=u", a => ">u", s => "<0", ns => ">=0", o => "overflow", no => "!overflow", p => "parity", np => "!parity", _ => "?" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The definitions that `gates` and `dominates` have to agree with, by search.
+    fn slow_gates(c: &Cfg, b: u32) -> Vec<(u32, usize)> {
+        if !c.reach_without(b, None, None) { return vec![]; }
+        let mut out = vec![];
+        for (bs, blk) in &c.blocks {
+            if blk.succ.len() < 2 { continue; }
+            for (i, e) in blk.succ.iter().enumerate() { if !e.outside && !c.reach_without(b, Some((*bs, i)), None) { out.push((*bs, i)); } }
+        }
+        out
+    }
+    fn slow_dominates(c: &Cfg, a: u32, b: u32) -> bool { a == b || c.reach_without(b, None, None) && !c.reach_without(b, None, Some(a)) }
+
+    fn graph(begin: u32, succ: Vec<Vec<(u32, bool)>>) -> Cfg {
+        let mut blocks = BTreeMap::new();
+        for (n, s) in succ.into_iter().enumerate() {
+            let start = n as u32 * 16;
+            let succ = s.into_iter().map(|(to, outside)| Edge { to, kind: EKind::Case, case: vec![], outside }).collect();
+            blocks.insert(start, Block { start, end: start + 16, first: 0, last: 0, succ, term_ip: start });
+        }
+        let mut c = Cfg { begin, end: 0, ranges: vec![], heuristic_extent: false, ins: vec![], blocks, preds: HashMap::new(), tail_calls: vec![], tail_ind: vec![], unresolved: vec![], switches: vec![], need: BTreeSet::new(), flow: Default::default() };
+        c.rebuild_preds();
+        c
+    }
+
+    #[test]
+    fn gates_and_dominates_match_their_definitions() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut r = |k: u32| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; ((x >> 11) % k as u64) as u32 };
+        for _ in 0..3000 {
+            let n = 1 + r(22);
+            let wild = [5, 30, 100][r(3) as usize];
+            let mut succ = vec![];
+            for v in 0..n {
+                let k = [0, 1, 1, 2, 2, 2, 5][r(7) as usize];
+                succ.push((0..k).map(|_| {
+                    let t = if r(100) < wild { r(n) } else { v + 1 + r(3) };
+                    // an edge that leaves the function, or (rarely) an inside edge to an address with no block
+                    if t >= n { (t * 16, r(10) != 0) } else { (t * 16, r(25) == 0) }
+                }).collect());
+            }
+            // the entry need not be the lowest block: chained fragments may lie below it
+            let c = graph(if r(4) == 0 { r(n) * 16 } else { 0 }, succ);
+            for b in 0..n {
+                assert_eq!(c.gates(b * 16), slow_gates(&c, b * 16));
+                for a in 0..n { assert_eq!(c.dominates(a * 16, b * 16), slow_dominates(&c, a * 16, b * 16)); }
+            }
+        }
+    }
+
+    #[test]
+    fn changing_edges_drops_the_old_tree() {
+        let mut c = graph(0, vec![vec![(16, false), (32, false)], vec![(32, false)], vec![]]);
+        assert!(!c.dominates(16, 32));
+        c.blocks.get_mut(&0).unwrap().succ.pop();
+        c.rebuild_preds();
+        assert!(c.dominates(16, 32));
+    }
 }

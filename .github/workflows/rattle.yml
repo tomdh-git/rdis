@@ -1,0 +1,152 @@
+# Builds the Rattle compiler from source (hours, but only once), then has it check rdis's proven core.
+#
+# A job may run for 6 hours, which is not enough for the compiler. So each part goes on from where the last one stopped.
+name: Rattle
+
+on:
+  push:
+    branches: [rattle]
+    paths: ["rattle/**", ".github/workflows/rattle.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push while the compiler is being built waits, and does not stop it.
+concurrency:
+  group: rattle-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RATTLE_COMMIT: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  theory:
+    name: Check the theorems with the official AnTT
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_COMMIT }}
+          path: upstream
+      - id: antt
+        uses: actions/cache@v4
+        with:
+          path: antt-bin
+          key: antt-${{ env.RATTLE_COMMIT }}
+      - name: Build AnTT
+        if: steps.antt.outputs.cache-hit != 'true'
+        working-directory: upstream/antt
+        run: |
+          cargo build --release --locked --package antt --target-dir "$RUNNER_TEMP/antt"
+          install -D "$RUNNER_TEMP/antt/release/antt" "$GITHUB_WORKSPACE/antt-bin/antt"
+      - name: Check
+        working-directory: rattle/theory
+        run: ../../antt-bin/antt check --no-cache src
+
+  find:
+    name: Look for a finished compiler
+    runs-on: ubuntu-24.04
+    outputs:
+      hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: compiler
+          key: rattle-compiler-${{ env.RATTLE_COMMIT }}
+          lookup-only: true
+
+  part1:
+    needs: find
+    if: needs.find.outputs.hit != 'true'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 1
+
+  part2:
+    needs: part1
+    if: needs.part1.outputs.done == 'false'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 2
+
+  part3:
+    needs: part2
+    if: needs.part2.outputs.done == 'false'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 3
+
+  part4:
+    needs: part3
+    if: needs.part3.outputs.done == 'false'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 4
+
+  part5:
+    needs: part4
+    if: needs.part4.outputs.done == 'false'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 5
+
+  part6:
+    needs: part5
+    if: needs.part5.outputs.done == 'false'
+    uses: ./.github/workflows/rattle-part.yml
+    with:
+      part: 6
+
+  check:
+    name: Check the proven core
+    needs: [find, part1, part2, part3, part4, part5, part6]
+    if: ${{ !cancelled() && (needs.find.outputs.hit == 'true' || needs.part1.outputs.done == 'true' || needs.part2.outputs.done == 'true' || needs.part3.outputs.done == 'true' || needs.part4.outputs.done == 'true' || needs.part5.outputs.done == 'true' || needs.part6.outputs.done == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_COMMIT }}
+          path: upstream
+      - uses: actions/cache/restore@v4
+        with:
+          path: compiler
+          key: rattle-compiler-${{ env.RATTLE_COMMIT }}
+          fail-on-cache-miss: true
+      - name: Put the compiler in place
+        run: install -D compiler/rattle upstream/rattle/build/rattle
+      # Bazel keeps what it has proved, so a later run only checks what changed.
+      - uses: actions/cache@v4
+        with:
+          path: ~/bazel-disk
+          key: rattle-proofs-${{ env.RATTLE_COMMIT }}-${{ github.run_id }}
+          restore-keys: rattle-proofs-${{ env.RATTLE_COMMIT }}-
+      - name: Prove and link upstream's example, to test the toolchain and the Windows loader
+        working-directory: rattle
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          bazel build --disk_cache="$HOME/bazel-disk" --jobs=3 @rattle//tests/programs/cat
+          bazel cquery --output=files @rattle//tests/programs/cat | tee "$GITHUB_WORKSPACE/out/cat-files.txt"
+          cp -L "$(bazel cquery --output=files @rattle//tests/programs/cat | head -1)" "$GITHUB_WORKSPACE/out/cat"
+          test "$(echo hello | "$GITHUB_WORKSPACE/out/cat")" = hello
+      - name: List the goals that are still open
+        if: ${{ !cancelled() }}
+        working-directory: rattle
+        run: bazel run --disk_cache="$HOME/bazel-disk" --jobs=3 //gates:gates.dev 2>&1 | tee "$GITHUB_WORKSPACE/out/gates-goals.txt" || true
+      - name: Check every proof of the core
+        if: ${{ !cancelled() }}
+        working-directory: rattle
+        run: bazel build --disk_cache="$HOME/bazel-disk" --jobs=3 //gates 2>&1 | tee "$GITHUB_WORKSPACE/out/gates-build.txt"
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rattle-core
+          path: out

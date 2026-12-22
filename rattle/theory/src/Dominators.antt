@@ -1,0 +1,171 @@
+-- What a dominator tree and its "only edges" say of the paths of a control-flow graph.
+--
+-- The core computes both with a fast algorithm that nothing here trusts, and then checks the conditions of
+-- `Checked`, edge by edge. These theorems say what follows once that check has passed.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from native.Decide use ℕ_discrete
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (Edge : ℕ → ℕ → ℕ → Type 0) (entry : ℕ) where
+
+  -- A way from the entry to a node, along numbered edges: `Edge e u v` says that edge `e` leads from `u` to `v`.
+  pub data Way : ℕ → Type 0 where
+    start : {v : ℕ} → v ≡ entry → Way v
+    step : {v : ℕ} (u : ℕ) (e : ℕ) → Edge e u v → Way u → Way v
+
+  abbrev pub Visits : (a v : ℕ) → Way v → Type 0
+  Visits a v (start _) = a ≡ v
+  Visits a v (step u _ _ way) = (a ≡ v) ⊎ Visits a u way
+
+  abbrev pub Takes : (it v : ℕ) → Way v → Type 0
+  Takes it v (start _) = ⊥
+  Takes it v (step u e _ way) = (it ≡ e) ⊎ Takes it u way
+
+mod _ (parent : ℕ → ℕ) where
+
+  -- `a` is `b`, or lies above it in the tree.
+  pub data Above (a : ℕ) : ℕ → Type 0 where
+    here : {b : ℕ} → a ≡ b → Above a b
+    up : {b : ℕ} → Above a (parent b) → Above a b
+
+-- What the core checks before it answers. `Marked` is the set of nodes that its search reached.
+pub record Checked (Edge : ℕ → ℕ → ℕ → Type 0) (entry : ℕ) (parent : ℕ → ℕ) (Marked : ℕ → Type 0) : Type 0 where
+  pub root : parent entry ≡ entry
+  pub entry_marked : Marked entry
+  pub closed : (e u v : ℕ) → Edge e u v → Marked u → Marked v
+  pub tree : (e u v : ℕ) → Edge e u v → Marked u → (v ≡ entry) ⊎ Above parent (parent v) u
+
+-- Every other edge into `v` comes from below `v`, so it only leads back round a loop.
+abbrev pub Only : (Edge : ℕ → ℕ → ℕ → Type 0) (parent : ℕ → ℕ) (Marked : ℕ → Type 0) (it v : ℕ) → Type 0
+Only Edge parent Marked it v = (e u : ℕ) → Edge e u v → Marked u → (it ≡ e) ⊎ Above parent v u
+
+mod _ {Edge : ℕ → ℕ → ℕ → Type 0} {entry : ℕ} {parent : ℕ → ℕ} {Marked : ℕ → Type 0}
+  (ok : Checked Edge entry parent Marked) where
+
+  -- The search missed nothing.
+  pub reached : (v : ℕ) → Way Edge entry v → Marked v
+  reached v (start is) = subst Marked (sym is) ok.entry_marked
+  reached v (step u e edge way) = ok.closed e u v edge (reached u way)
+
+  -- Nothing but the entry lies above the entry.
+  pub above-entry : (a b : ℕ) → b ≡ entry → Above parent a b → a ≡ entry
+  above-entry a b is (here same) = same ∙ is
+  above-entry a b is (up more) = above-entry a (parent b) (ap parent is ∙ ok.root) more
+
+  pub above-trans : (a b c : ℕ) → Above parent a b → Above parent b c → Above parent a c
+  above-trans a b c ab (here same) = subst (Above parent a) same ab
+  above-trans a b c ab (up more) = up (above-trans a b (parent c) ab more)
+
+  pub visits-entry : (v : ℕ) (way : Way Edge entry v) → Visits Edge entry entry v way
+  visits-entry v (start is) = sym is
+  visits-entry v (step u e edge way) = inr (visits-entry u way)
+
+  -- What lies above a node in the tree dominates it: every way to the node passes through it.
+  pub dominates : (a b : ℕ) (way : Way Edge entry b) → Above parent a b → Visits Edge entry a b way
+  dominates a b (start is) above = above-entry a b is above ∙ sym is
+  dominates a b (step u e edge way) (here same) = inl same
+  dominates a b (step u e edge way) (up more) =
+    elim (ok.tree e u b edge (reached u way)) [
+      inl is ↦ inr (subst (λ x. Visits Edge entry x u way) (sym (above-entry a b is (up more))) (visits-entry u way))
+    | inr above ↦ inr (dominates a u way (above-trans a (parent b) u more above)) ]
+
+  -- A gate is necessary: if `it` is the only edge into `v`, then every way to `v`, or to anything below it, takes `it`.
+  pub gate : (it v : ℕ) → (v ≡ entry → ⊥) → Only Edge parent Marked it v
+    → (b : ℕ) (way : Way Edge entry b) → Above parent v b → Takes Edge entry it b way
+  gate it v inner only b (start is) above = inner (above-entry v b is above)
+  gate it v inner only b (step u e edge way) (here same) =
+    elim (only e u (subst (Edge e u) (sym same) edge) (reached u way)) [
+      inl taken ↦ inl taken
+    | inr back ↦ inr (gate it v inner only u way back) ]
+  gate it v inner only b (step u e edge way) (up more) =
+    elim (ok.tree e u b edge (reached u way)) [
+      inl is ↦ absurd (inner (above-entry v b is (up more)))
+    | inr above ↦ inr (gate it v inner only u way (above-trans v (parent b) u more above)) ]
+
+-- The other direction: nothing is missed. The core shows it with two numberings of the nodes. In each, every node
+-- that was reached, but the entry, has an edge from a node with a smaller number.
+pub record Numbered (Edge : ℕ → ℕ → ℕ → Type 0) (entry : ℕ) (Marked : ℕ → Type 0) (number : ℕ → ℕ) : Type 0 where
+  pub lower : (v : ℕ) → Marked v
+    → (v ≡ entry) ⊎ ((u : ℕ) × (e : ℕ) × Edge e u v × Marked u × (number u < number v))
+
+-- `b` comes before `a` in one of the two numberings, so `a` does not dominate `b`.
+abbrev pub Before : (f g : ℕ → ℕ) (b a : ℕ) → Type 0
+Before f g b a = (f b < f a) ⊎ (g b < g a)
+
+mod _ {Edge : ℕ → ℕ → ℕ → Type 0} {entry : ℕ} {Marked : ℕ → Type 0} where
+
+  avoid-within : (number : ℕ → ℕ) → Numbered Edge entry Marked number → (fuel a b : ℕ) → number b < fuel → Marked b
+    → number b < number a → (way : Way Edge entry b) × (Visits Edge entry a b way → ⊥)
+  avoid-within number ok zero a b short marked less = absurd omega
+  avoid-within number ok (suc fuel) a b short marked less =
+    elim (ok.lower b marked) [
+      inl is ↦ (start is, clash)
+    | inr (u, e, edge, there, down) ↦
+        let rest : (way : Way Edge entry u) × (Visits Edge entry a u way → ⊥) =
+          avoid-within number ok fuel a u omega there omega in
+        (step u e edge rest.0, ⊎_elim clash rest.1) ]
+    where
+      clash : a ≡ b → ⊥
+      clash same = let equal : number a ≡ number b = ap number same in omega
+
+  -- What the numberings do not put above `b` does not dominate it: some way to `b` goes round it.
+  pub avoids : (f g : ℕ → ℕ) → Numbered Edge entry Marked f → Numbered Edge entry Marked g
+    → (a b : ℕ) → Marked b → Before f g b a → (way : Way Edge entry b) × (Visits Edge entry a b way → ⊥)
+  avoids f g okf okg a b marked (inl less) = avoid-within f okf (suc (f b)) a b omega marked less
+  avoids f g okf okg a b marked (inr less) = avoid-within g okg (suc (g b)) a b omega marked less
+
+  way-within : (number : ℕ → ℕ) → Numbered Edge entry Marked number → (fuel b : ℕ) → number b < fuel → Marked b
+    → Way Edge entry b
+  way-within number ok zero b short marked = absurd omega
+  way-within number ok (suc fuel) b short marked =
+    elim (ok.lower b marked) [
+      inl is ↦ start is
+    | inr (u, e, edge, there, down) ↦ step u e edge (way-within number ok fuel u omega there) ]
+
+  -- What is marked can be reached.
+  pub way-to : (number : ℕ → ℕ) → Numbered Edge entry Marked number → (b : ℕ) → Marked b → Way Edge entry b
+  way-to number ok b marked = way-within number ok (suc (number b)) b omega marked
+
+  mod _ (target : (e u v u' v' : ℕ) → Edge e u v → Edge e u' v' → v ≡ v') where
+
+    takes-visits : (it w v b : ℕ) → Edge it w v → (way : Way Edge entry b)
+      → Takes Edge entry it b way → Visits Edge entry v b way
+    takes-visits it w v b into (start _) takes = absurd takes
+    takes-visits it w v b into (step u e edge way) (inl same) =
+      inl (target e w v u b (subst (λ x. Edge x w v) same into) edge)
+    takes-visits it w v b into (step u e edge way) (inr takes) = inr (takes-visits it w v u into way takes)
+
+    -- A way to `v` that does without the edge `it` into `v` gives such a way to every node.
+    reroute : (it w v : ℕ) → Edge it w v → (way : Way Edge entry v) × (Takes Edge entry it v way → ⊥)
+      → (b : ℕ) → Way Edge entry b → (way : Way Edge entry b) × (Takes Edge entry it b way → ⊥)
+    reroute it w v into round b (start is) = (start is, λ takes. takes)
+    reroute it w v into round b (step u e edge way) =
+      elim (ℕ_discrete it e) [
+        yes same ↦ subst (λ x. (way : Way Edge entry x) × (Takes Edge entry it x way → ⊥))
+          (target e w v u b (subst (λ x. Edge x w v) same into) edge) round
+      | no other ↦
+          let rest : (way : Way Edge entry u) × (Takes Edge entry it u way → ⊥) = reroute it w v into round u way in
+          (step u e edge rest.0, ⊎_elim other rest.1) ]
+
+    -- The edge `it` into `v` is not reported for `b` for one of three reasons.
+    pub data Dropped (f g : ℕ → ℕ) (it v b : ℕ) : Type 0 where
+      into-entry : v ≡ entry → Dropped f g it v b
+      not-above : Before f g b v → Dropped f g it v b
+      second : (e u : ℕ) → Edge e u v → Marked u → (it ≡ e → ⊥) → Before f g u v → Dropped f g it v b
+
+    -- No gate is missed: whatever edge the core drops, some way to `b` does without it.
+    pub complete : (f g : ℕ → ℕ) → Numbered Edge entry Marked f → Numbered Edge entry Marked g
+      → (it w v b : ℕ) → Edge it w v → Marked b → Dropped f g it v b
+      → (way : Way Edge entry b) × (Takes Edge entry it b way → ⊥)
+    complete f g okf okg it w v b into marked (into-entry is) =
+      reroute it w v into (start is, λ takes. takes) b (way-to f okf b marked)
+    complete f g okf okg it w v b into marked (not-above before) =
+      let round : (way : Way Edge entry b) × (Visits Edge entry v b way → ⊥) = avoids f g okf okg v b marked before in
+      (round.0, λ takes. round.1 (takes-visits it w v b into round.0 takes))
+    complete f g okf okg it w v b into marked (second e u edge there other before) =
+      let round : (way : Way Edge entry u) × (Visits Edge entry v u way → ⊥) = avoids f g okf okg v u there before in
+      reroute it w v into
+        (step u e edge round.0, ⊎_elim other (λ takes. round.1 (takes-visits it w v u into round.0 takes)))
+        b (way-to f okf b marked)

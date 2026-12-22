@@ -1,0 +1,29 @@
+-- What the checks of a certificate mean.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- One edge keeps to the levels: it doesn't rise, or it is the gate of its level and rises by one.
+abbrev pub Keeps : (level gates : List ℕ) (e u v : ℕ) → Type 0
+Keeps level gates e u v =
+    (low : ℕ) × (high : ℕ) × (get_elem? level u ≡ Some low) × (get_elem? level v ≡ Some high)
+    × ((high ≤ low) ⊎ ((get_elem? gates low ≡ Some e) × (high ≡ suc low)))
+
+-- The first `count` edges do.
+abbrev pub RisesTo : (count : ℕ) (edges : List (ℕ × ℕ)) (level gates : List ℕ) → Type 0
+RisesTo count edges level gates =
+    (e u v : ℕ) → e < count → get_elem? edges e ≡ Some (u, v) → Keeps level gates e u v
+
+abbrev pub Rises : (edges : List (ℕ × ℕ)) (level gates : List ℕ) → Type 0
+Rises edges level gates = (e u v : ℕ) → get_elem? edges e ≡ Some (u, v) → Keeps level gates e u v

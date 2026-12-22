@@ -1,0 +1,27 @@
+//! Checks the certificate of a block's gates. `theory/src/Gates.antt` says what follows from it.
+
+#![targets("x86_64-linux")]
+
+/// Does the level rise only along a gate, and by one? Edge `e` leads from `edges[e].0` to `edges[e].1`.
+#[total]
+pub fn rises(edges: &[(u32, u32)], level: &[u32], gates: &[u32]) -> bool
+    ensures { result ≡ true → specs.Rises edges.now level.now gates.now }
+{
+    let mut e = 0;
+    while e < edges.len() {
+        let (from, to) = edges[e];
+        let (from, to) = (from as usize, to as usize);
+        if from >= level.len() || to >= level.len() {
+            return false;
+        }
+        let (low, high) = (level[from], level[to]);
+        if high > low {
+            let at = low as usize;
+            if high - low != 1 || at >= gates.len() || gates[at] as usize != e {
+                return false;
+            }
+        }
+        e += 1;
+    }
+    true
+}

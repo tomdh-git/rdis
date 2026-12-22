@@ -1,0 +1,9 @@
+"""rdis's proven core. Rattle's own checkout has to be beside this repository's `rattle` folder, as `upstream`."""
+
+module(name = "rdis_core")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../upstream/rattle",
+)

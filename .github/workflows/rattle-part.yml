@@ -1,0 +1,79 @@
+# One part of building the Rattle compiler. rattle.yml runs these one after another.
+name: Rattle compiler, one part
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        type: number
+        required: true
+    outputs:
+      done:
+        value: ${{ jobs.build.outputs.done }}
+
+permissions:
+  contents: read
+
+env:
+  RATTLE_COMMIT: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  build:
+    name: Build the compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      done: ${{ steps.build.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_COMMIT }}
+          path: upstream
+      - name: Make room, and add swap (one step needs 17 GB of memory, and the runner has 16)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 24G /swap.rattle && sudo chmod 600 /swap.rattle
+          sudo mkswap /swap.rattle && sudo swapon /swap.rattle
+          grep -m1 -o avx2 /proc/cpuinfo
+          nproc; free -h; df -h /
+      - uses: actions/download-artifact@v4
+        if: inputs.part > 1
+        with:
+          name: state
+      - name: Unpack what the last part did
+        if: inputs.part > 1
+        run: tar --zstd -xf state.tar.zst && rm state.tar.zst
+      - name: Install the Rust toolchain that AnTT names
+        working-directory: upstream/antt
+        run: rustup toolchain install && rustup target add x86_64-unknown-linux-musl
+      - name: Build
+        id: build
+        env:
+          CARGO_HOME: ${{ github.workspace }}/upstream/rattle/build/cargo-home
+        run: bash rattle/ci/run-part.sh rattle/ci/bootstrap.sh upstream 290m
+      - name: Pack the state for the next part
+        if: ${{ !cancelled() && steps.build.outputs.done != 'true' }}
+        run: tar --zstd -cf state.tar.zst upstream/rattle/build && ls -lh state.tar.zst
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outputs.done != 'true' }}
+        with:
+          name: state
+          path: state.tar.zst
+          compression-level: 0
+          overwrite: true
+          retention-days: 5
+      - name: Take out the compiler
+        if: steps.build.outputs.done == 'true'
+        run: install -D upstream/rattle/build/rattle compiler/rattle
+      - uses: actions/cache/save@v4
+        if: steps.build.outputs.done == 'true'
+        with:
+          path: compiler
+          key: rattle-compiler-${{ env.RATTLE_COMMIT }}
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outputs.done == 'true'
+        with:
+          name: rattle-compiler
+          path: compiler
