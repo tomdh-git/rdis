@@ -61,4 +61,5 @@ abbrev pub Fits : (color gates : List ℕ) (mine e : ℕ) → Type 0
 Fits color gates mine e = (get_elem? color e ≡ some mine) ⊎ Member e gates
 
 abbrev pub Painted : (color gates : List ℕ) (mine : ℕ) (way : List ℕ) → Type 0
-Painted color gates mine way = (e : ℕ) → Member e way → Fits color gates mine e
+Painted color gates mine [] = Unit {0}
+Painted color gates mine (e ∷ rest) = Fits color gates mine e × Painted color gates mine rest

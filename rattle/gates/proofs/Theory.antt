@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.gates.specs use
-    Exact, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step
+    Exact, Fits, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step
 from native.Decide use ℕ_discrete
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
@@ -32,6 +32,12 @@ place it (gate ∷ rest) (inr found) =
 
 one_value : (xs : List ℕ) (i a b : ℕ) → get_elem? xs i ≡ some a → get_elem? xs i ≡ some b → a ≡ b
 one_value xs i a b left right = cc
+
+fits_each : (color gates : List ℕ) (mine : ℕ) (way : List ℕ) → Painted color gates mine way
+  → (e : ℕ) → Member e way → Fits color gates mine e
+fits_each color gates mine [] painted e in_none = absurd in_none
+fits_each color gates mine (first ∷ rest) painted e (inl same) = subst (Fits color gates mine) (sym same) painted.0
+fits_each color gates mine (first ∷ rest) painted e (inr later) = fits_each color gates mine rest painted.1 e later
 
 mod _ {from to : List ℕ} {entry : ℕ} where
 
@@ -99,8 +105,8 @@ mod _ {from to : List ℕ} {entry : ℕ} where
         let spot : (i : ℕ) × (get_elem? gates i ≡ some it) × (i < length gates) = place it gates found in
         crosses level gates low rises spot.0 it spot.1 block high at (omega (spot.2, few)) way),
       (λ needed.
-        elim (paint_one it (a.1 it (needed a.0))) [
+        elim (fits_each color gates 1 one paint_one it (a.1 it (needed a.0))) [
           inr gate ↦ gate
-        | inl first ↦ elim (paint_two it (b.1 it (needed b.0))) [
+        | inl first ↦ elim (fits_each color gates 2 two paint_two it (b.1 it (needed b.0))) [
             inr gate ↦ gate
           | inl second ↦ absurd (let clash : 1 ≡ 2 = one_value color it 1 2 first second in omega clash) ] ])))

@@ -90,26 +90,43 @@ fn leads(from: &[u32], to: &[u32], start: u32, way: &[u32], end: u32) -> bool
     at == end
 }
 
-/// Is each edge of the way of this color, or else a gate? An edge can only be the gate of the level where it starts.
+/// Is each edge of the way of this color, or else a gate?
 #[total]
 fn painted(from: &[u32], level: &[u32], gates: &[u32], color: &[u32], mine: u32, way: &[u32]) -> bool
     ensures { result ≡ true → specs.Painted color.now gates.now mine way.now }
 {
     for &edge in way {
-        let e = edge as usize;
-        if e >= color.len() || color[e] != mine {
-            if e >= from.len() {
-                return false;
-            }
-            let u = from[e] as usize;
-            if u >= level.len() {
-                return false;
-            }
-            let at = level[u] as usize;
-            if at >= gates.len() || gates[at] != edge {
-                return false;
-            }
+        if !fits(from, level, gates, color, mine, edge) {
+            return false;
         }
+    }
+    true
+}
+
+/// Is the edge of this color, or else a gate? It can only be the gate of the level where it starts.
+#[total]
+fn fits(from: &[u32], level: &[u32], gates: &[u32], color: &[u32], mine: u32, edge: u32) -> bool
+    ensures { result ≡ true → specs.Fits color.now gates.now mine edge }
+{
+    let e = edge as usize;
+    if e < color.len() {
+        if color[e] == mine {
+            return true;
+        }
+    }
+    if e >= from.len() {
+        return false;
+    }
+    let u = from[e] as usize;
+    if u >= level.len() {
+        return false;
+    }
+    let at = level[u] as usize;
+    if at >= gates.len() {
+        return false;
+    }
+    if gates[at] != edge {
+        return false;
     }
     true
 }

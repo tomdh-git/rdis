@@ -88,7 +88,7 @@ impl Dom {
 }
 
 // Edge numbers grouped by a node: those of node v are adj[off[v]..off[v + 1]].
-fn group(n: usize, keys: impl Iterator<Item = u32> + Clone) -> (Vec<u32>, Vec<u32>) {
+pub fn group(n: usize, keys: impl Iterator<Item = u32> + Clone) -> (Vec<u32>, Vec<u32>) {
     let mut off = vec![0u32; n + 1];
     for k in keys.clone() { off[k as usize + 1] += 1; }
     for v in 0..n { off[v + 1] += off[v]; }

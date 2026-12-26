@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.gates.crate.given use leads-given, painted-given, rises-given
-from Rattle.gates.specs use Fits, Leads, Member, RisesTo
+from Rattle.gates.specs use Leads, Painted, RisesTo
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -31,9 +31,10 @@ leads = record {
     → Leads now.from.now now.to.now now.start now.way.now now.end;
 }
 
--- Each edge of the way fits, or is still to come.
+-- If the rest of the way is painted, all of it is.
 abbrev pub painted {𝓁} : painted-given {𝓁, _}
 painted = record {
   loop-edge = λ now.
-    (e : ℕ) → Member e now.way.now → Fits now.color.now now.gates.now now.mine e ⊎ Member e now.edge-iterator;
+    Painted now.color.now now.gates.now now.mine now.edge-iterator
+    → Painted now.color.now now.gates.now now.mine now.way.now;
 }

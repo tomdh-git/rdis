@@ -6,6 +6,8 @@
 //  * an indirect jmp that is not a recognised jump table is recorded in `unresolved`, never guessed.
 #[path = "dom.rs"]
 mod dom;
+#[path = "certify.rs"]
+mod certify;
 
 use crate::Ctx;
 use iced_x86::{ConditionCode, FlowControl, Instruction, Mnemonic, OpKind, Register};
