@@ -44,8 +44,7 @@ jobs:
           cargo build --release --locked --package antt --target-dir "$RUNNER_TEMP/antt"
           install -D "$RUNNER_TEMP/antt/release/antt" "$GITHUB_WORKSPACE/antt-bin/antt"
       - name: Check
-        working-directory: rattle/theory
-        run: ../../antt-bin/antt check --no-cache src
+        run: bash rattle/gates/check-theory.sh antt-bin/antt
 
   loader:
     name: Test the Windows loader
@@ -145,15 +144,19 @@ jobs:
           bazel cquery --output=files @rattle//tests/programs/cat | tee "$GITHUB_WORKSPACE/out/cat-files.txt"
           cp -L "$(bazel cquery --output=files @rattle//tests/programs/cat | head -1)" "$GITHUB_WORKSPACE/out/cat"
           test "$(echo hello | "$GITHUB_WORKSPACE/out/cat")" = hello
-      - name: List the goals that are still open
-        if: ${{ !cancelled() }}
-        working-directory: rattle
-        run: bazel run --disk_cache="$HOME/bazel-disk" --jobs=3 //gates:gates.dev 2>&1 | tee "$GITHUB_WORKSPACE/out/gates-goals.txt" || true
       - name: Check every proof of the core
-        if: ${{ !cancelled() }}
+        id: core
         working-directory: rattle
         run: bazel build --disk_cache="$HOME/bazel-disk" --jobs=3 //gates 2>&1 | tee "$GITHUB_WORKSPACE/out/gates-build.txt"
         shell: bash
+      - name: List the goals that are still open
+        if: ${{ failure() && steps.core.conclusion == 'failure' }}
+        run: |
+          (cd rattle && bazel run --disk_cache="$HOME/bazel-disk" --jobs=3 //gates:gates.dev) > out/gates-goals.txt 2>&1 || true
+          bash rattle/ci/report.sh out/gates-goals.txt goals
+      - name: Show the end of the build
+        if: ${{ failure() && steps.core.conclusion == 'failure' }}
+        run: bash rattle/ci/report.sh out/gates-build.txt build 27000
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

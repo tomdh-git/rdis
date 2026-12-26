@@ -1,29 +1,64 @@
--- What the checks of a certificate mean.
+-- What it means that a list of gates is exactly right, and what the program checks to know it.
 
-from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
-    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
-    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use
-    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
-    swap_permutes, take_next
-from native.List use
-    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
-from std.List use Perm, append-nil, append_assoc, map, reverse
-use std.List.Perm
-from std.Path use ap, subst, sym, ◌∙◌
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub Member : ℕ → List ℕ → Type 0
+Member _ [] = ⊥
+Member it (first ∷ rest) = (it ≡ first) ⊎ Member it rest
+
+-- ---- The claim
+
+-- Edge `e` leads from node `from[e]` to node `to[e]`.
+abbrev pub Edge : (from to : List ℕ) → (e u v : ℕ) → Type 0
+Edge from to e u v = (get_elem? from e ≡ some u) × (get_elem? to e ≡ some v)
+
+-- A way from the entry to a node, along edges. It may pass a node or an edge more than once.
+pub data Way (from to : List ℕ) (entry : ℕ) : ℕ → Type 0 where
+  start : {v : ℕ} → v ≡ entry → Way from to entry v
+  step : {v : ℕ} (u e : ℕ) → Edge from to e u v → Way from to entry u → Way from to entry v
+
+abbrev pub Takes : (from to : List ℕ) (entry it v : ℕ) → Way from to entry v → Type 0
+Takes from to entry it v (start _) = ⊥
+Takes from to entry it v (step u e _ way) = (it ≡ e) ⊎ Takes from to entry it u way
+
+-- Every way from the entry to the block takes the edge `it`.
+abbrev pub Necessary : (from to : List ℕ) (entry block it : ℕ) → Type 0
+Necessary from to entry block it = (way : Way from to entry block) → Takes from to entry it block way
+
+-- The block can be reached, and the gates are the necessary edges: no more and no fewer.
+abbrev pub Exact : (from to : List ℕ) (entry block : ℕ) (gates : List ℕ) → Type 0
+Exact from to entry block gates =
+    Way from to entry block
+    × ((it : ℕ) → (Member it gates → Necessary from to entry block it) × (Necessary from to entry block it → Member it gates))
+
+-- ---- The checks, each of which is one loop
 
 -- One edge keeps to the levels: it doesn't rise, or it is the gate of its level and rises by one.
 abbrev pub Keeps : (level gates : List ℕ) (e u v : ℕ) → Type 0
 Keeps level gates e u v =
-    (low : ℕ) × (high : ℕ) × (get_elem? level u ≡ Some low) × (get_elem? level v ≡ Some high)
-    × ((high ≤ low) ⊎ ((get_elem? gates low ≡ Some e) × (high ≡ suc low)))
+    (low : ℕ) × (high : ℕ) × (get_elem? level u ≡ some low) × (get_elem? level v ≡ some high)
+    × ((high ≤ low) ⊎ ((get_elem? gates low ≡ some e) × (high ≡ suc low)))
 
 -- The first `count` edges do.
-abbrev pub RisesTo : (count : ℕ) (edges : List (ℕ × ℕ)) (level gates : List ℕ) → Type 0
-RisesTo count edges level gates =
-    (e u v : ℕ) → e < count → get_elem? edges e ≡ Some (u, v) → Keeps level gates e u v
+abbrev pub RisesTo : (count : ℕ) (from to level gates : List ℕ) → Type 0
+RisesTo count from to level gates = (e u v : ℕ) → suc e ≤ count → Edge from to e u v → Keeps level gates e u v
 
-abbrev pub Rises : (edges : List (ℕ × ℕ)) (level gates : List ℕ) → Type 0
-Rises edges level gates = (e u v : ℕ) → get_elem? edges e ≡ Some (u, v) → Keeps level gates e u v
+abbrev pub Rises : (from to level gates : List ℕ) → Type 0
+Rises from to level gates = (e u v : ℕ) → Edge from to e u v → Keeps level gates e u v
+
+-- The edges of the list lead from `u` to `v`, one after another.
+abbrev pub Leads : (from to : List ℕ) (u : ℕ) → List ℕ → ℕ → Type 0
+Leads from to u [] v = u ≡ v
+Leads from to u (e ∷ rest) v = (m : ℕ) × Edge from to e u m × Leads from to m rest v
+
+-- An edge has this color, or is a gate.
+abbrev pub Fits : (color gates : List ℕ) (mine e : ℕ) → Type 0
+Fits color gates mine e = (get_elem? color e ≡ some mine) ⊎ Member e gates
+
+abbrev pub Painted : (color gates : List ℕ) (mine : ℕ) (way : List ℕ) → Type 0
+Painted color gates mine way = (e : ℕ) → Member e way → Fits color gates mine e

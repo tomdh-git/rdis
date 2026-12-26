@@ -1,6 +1,0 @@
--- The mathematics that the core rests on, checked by AnTT alone.
-
-pub mod Dominators
-pub mod Gates
-pub mod Levels
-pub mod Checked

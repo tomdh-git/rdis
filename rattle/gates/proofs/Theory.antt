@@ -1,0 +1,106 @@
+-- Why the checks are enough. Nothing here is about the program: AnTT alone can check this file.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.gates.specs use
+    Exact, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step
+from native.Decide use ℕ_discrete
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub member? : (it : ℕ) (gates : List ℕ) → Member it gates ⊎ (Member it gates → ⊥)
+member? it [] = inr (λ none. none)
+member? it (gate ∷ rest) =
+  elim (ℕ_discrete it gate) [
+    yes same ↦ inl (inl same)
+  | no other ↦ elim (member? it rest) [ inl found ↦ inl (inr found) | inr missing ↦ inr (⊎_elim other missing) ] ]
+
+-- What stands in a list is a member of it, and a member stands somewhere.
+pub member_at : (gates : List ℕ) (i it : ℕ) → get_elem? gates i ≡ some it → Member it gates
+member_at [] i it at = absurd cc
+member_at (gate ∷ rest) zero it at = inl cc
+member_at (gate ∷ rest) (suc i) it at = inr (member_at rest i it at)
+
+place : (it : ℕ) (gates : List ℕ) → Member it gates → (i : ℕ) × (get_elem? gates i ≡ some it) × (i < length gates)
+place it [] none = absurd none
+place it (gate ∷ rest) (inl same) = (0, ap some (sym same), omega)
+place it (gate ∷ rest) (inr found) =
+  let later : (i : ℕ) × (get_elem? rest i ≡ some it) × (i < length rest) = place it rest found in
+  (suc later.0, later.1, omega later.2)
+
+one_value : (xs : List ℕ) (i a b : ℕ) → get_elem? xs i ≡ some a → get_elem? xs i ≡ some b → a ≡ b
+one_value xs i a b left right = cc
+
+mod _ {from to : List ℕ} {entry : ℕ} where
+
+  -- A level above `i` is only reached through the gate of level `i`.
+  crosses : (level gates : List ℕ) → get_elem? level entry ≡ some 0 → Rises from to level gates
+    → (i it : ℕ) → get_elem? gates i ≡ some it
+    → (v high : ℕ) → get_elem? level v ≡ some high → i < high → (way : Way from to entry v) → Takes from to entry it v way
+  crosses level gates low rises i it gate v high at above (start is) =
+    absurd (let none : high ≡ 0 = one_value level v high 0 at (ap (get_elem? level) is ∙ low) in omega (none, above))
+  crosses level gates low rises i it gate v high at above (step u e edge way) =
+    let keeps : Keeps level gates e u v = rises e u v edge in
+    let same : high ≡ keeps.1 = one_value level v high keeps.1 at keeps.3 in
+    elim keeps.4 [
+      inl flat ↦ inr (crosses level gates low rises i it gate u keeps.0 keeps.2 (omega (above, same, flat)) way)
+    | inr rise ↦ elim (ℕ_discrete i keeps.0) [
+        yes here ↦ inl (one_value gates i it e gate (ap (get_elem? gates) here ∙ rise.0))
+      | no other ↦ inr (crosses level gates low rises i it gate u keeps.0 keeps.2 (omega (above, same, rise.1, other)) way) ] ]
+
+  takes? : (it v : ℕ) (way : Way from to entry v) → Takes from to entry it v way ⊎ (Takes from to entry it v way → ⊥)
+  takes? it v (start _) = inr (λ takes. takes)
+  takes? it v (step u e _ way) =
+    elim (ℕ_discrete it e) [
+      yes same ↦ inl (inl same)
+    | no other ↦ elim (takes? it u way) [ inl later ↦ inl (inr later) | inr never ↦ inr (⊎_elim other never) ] ]
+
+  -- Follows a list of edges from the end of a way. What the new way takes was in the old one or is in the list.
+  follow : (u : ℕ) (list : List ℕ) (v : ℕ) (way : Way from to entry u) → Leads from to u list v
+    → (all : Way from to entry v)
+      × ((e : ℕ) → Takes from to entry e v all → Takes from to entry e u way ⊎ Member e list)
+  follow u [] v way same =
+    subst (λ x. (all : Way from to entry x)
+        × ((e : ℕ) → Takes from to entry e x all → Takes from to entry e u way ⊎ Member e []))
+      same (way, λ e takes. inl takes)
+  follow u (e ∷ rest) v way (m, edge, leads) =
+    let more : (all : Way from to entry v)
+        × ((it : ℕ) → Takes from to entry it v all → Takes from to entry it m (step u e edge way) ⊎ Member it rest) =
+      follow m rest v (step u e edge way) leads in
+    (more.0, λ it takes. elim (more.1 it takes) [
+        inl here ↦ elim here [ inl same ↦ inr (inl same) | inr before ↦ inl before ]
+      | inr later ↦ inr (inr later) ])
+
+  way_of : (list : List ℕ) (v : ℕ) → Leads from to entry list v
+    → (way : Way from to entry v) × ((e : ℕ) → Takes from to entry e v way → Member e list)
+  way_of list v leads =
+    let all : (all : Way from to entry v)
+        × ((e : ℕ) → Takes from to entry e v all → Takes from to entry e entry (start refl) ⊎ Member e list) =
+      follow entry list v (start refl) leads in
+    (all.0, λ e takes. elim (all.1 e takes) [ inl none ↦ absurd none | inr found ↦ found ])
+
+  -- Two ways of different colors share only gates. So of any other edge, one of them is free.
+  pub exact_if_checked : (block : ℕ) (gates level color one two : List ℕ) (high : ℕ)
+    → get_elem? level entry ≡ some 0
+    → get_elem? level block ≡ some high → length gates ≤ high
+    → Rises from to level gates
+    → Leads from to entry one block → Leads from to entry two block
+    → Painted color gates 1 one → Painted color gates 2 two
+    → Exact from to entry block gates
+  exact_if_checked block gates level color one two high low at few rises leads_one leads_two paint_one paint_two =
+    let a : (way : Way from to entry block) × ((e : ℕ) → Takes from to entry e block way → Member e one) =
+      way_of one block leads_one in
+    let b : (way : Way from to entry block) × ((e : ℕ) → Takes from to entry e block way → Member e two) =
+      way_of two block leads_two in
+    (a.0, λ it. (
+      (λ found way.
+        let spot : (i : ℕ) × (get_elem? gates i ≡ some it) × (i < length gates) = place it gates found in
+        crosses level gates low rises spot.0 it spot.1 block high at (omega (spot.2, few)) way),
+      (λ needed.
+        elim (paint_one it (a.1 it (needed a.0))) [
+          inr gate ↦ gate
+        | inl first ↦ elim (paint_two it (b.1 it (needed b.0))) [
+            inr gate ↦ gate
+          | inl second ↦ absurd (let clash : 1 ≡ 2 = one_value color it 1 2 first second in omega clash) ] ])))

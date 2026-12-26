@@ -1,7 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+mod Theory
+
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.gates.crate.proofs.Theory use exact_if_checked, member_at
+from Rattle.gates.specs use Fits, Leads, Member, Painted, Rises
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,

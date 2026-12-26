@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.gates.crate.given use rises-given
-from Rattle.gates.specs use RisesTo
+from Rattle.gates.crate.given use leads-given, painted-given, rises-given
+from Rattle.gates.specs use Fits, Leads, Member, RisesTo
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -19,6 +19,21 @@ from std.Path use ap, subst, sym, ◌∙◌
 
 abbrev pub rises {𝓁} : rises-given {𝓁, _}
 rises = record {
-  loop-e = λ now. RisesTo now.e now.edges.now now.level.now now.gates.now;
-  loop-e-measure = λ now. length now.edges - now.e;
+  loop-e = λ now. RisesTo now.e now.from.now now.to.now now.level.now now.gates.now;
+  loop-e-measure = λ now. length now.from - now.e;
+}
+
+-- Whatever the rest of the way does from here, all of it does from the start.
+abbrev pub leads {𝓁} : leads-given {𝓁, _}
+leads = record {
+  loop-edge = λ now.
+    Leads now.from.now now.to.now now.at now.edge-iterator now.end
+    → Leads now.from.now now.to.now now.start now.way.now now.end;
+}
+
+-- Each edge of the way fits, or is still to come.
+abbrev pub painted {𝓁} : painted-given {𝓁, _}
+painted = record {
+  loop-edge = λ now.
+    (e : ℕ) → Member e now.way.now → Fits now.color.now now.gates.now now.mine e ⊎ Member e now.edge-iterator;
 }
