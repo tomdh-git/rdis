@@ -147,16 +147,23 @@ jobs:
       - name: Check every proof of the core
         id: core
         working-directory: rattle
-        run: bazel build --disk_cache="$HOME/bazel-disk" --jobs=3 //gates 2>&1 | tee "$GITHUB_WORKSPACE/out/gates-build.txt"
+        run: bazel build --keep_going --disk_cache="$HOME/bazel-disk" --jobs=3 //gates //checker 2>&1 | tee "$GITHUB_WORKSPACE/out/build.txt"
         shell: bash
-      - name: List the goals that are still open
+      - name: Keep the checker
+        run: cp -L "$(cd rattle && realpath "$(bazel cquery --output=files //checker | head -1)")" out/checker
+      - name: Goals of gates
         if: ${{ failure() && steps.core.conclusion == 'failure' }}
         run: |
           (cd rattle && bazel run --disk_cache="$HOME/bazel-disk" --jobs=3 //gates:gates.dev) > out/gates-goals.txt 2>&1 || true
-          bash rattle/ci/report.sh out/gates-goals.txt goals
+          bash rattle/ci/report.sh out/gates-goals.txt gates
+      - name: Goals of checker
+        if: ${{ failure() && steps.core.conclusion == 'failure' }}
+        run: |
+          (cd rattle && bazel run --disk_cache="$HOME/bazel-disk" --jobs=3 //checker:checker.dev) > out/checker-goals.txt 2>&1 || true
+          bash rattle/ci/report.sh out/checker-goals.txt checker
       - name: Show the end of the build
         if: ${{ failure() && steps.core.conclusion == 'failure' }}
-        run: bash rattle/ci/report.sh out/gates-build.txt build 27000
+        run: bash rattle/ci/report.sh out/build.txt build 27000
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

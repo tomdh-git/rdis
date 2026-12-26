@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Its buffers are on the stack, and take 2 MiB.
+rattle_binary(
+    name = "checker",
+    stack_size = 4194304,
+    deps = [
+        "//gates",
+        "@rattle//library/std",
+    ],
+)

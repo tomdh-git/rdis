@@ -1,0 +1,81 @@
+//! Answers requests to check gates. It reads them from its input, one after another, and writes a byte for each: 1 only if the
+//! gates of that request are exact. `gates/specs/Lib.antt` says what a request is, and `specs/Lib.antt` what this program does.
+
+#![never_panics]
+
+use gates::{answer, read_words};
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+/// Reads after the first `have` bytes of the buffer, up to `want`. Gives 0 at the input's end.
+fn read_more(buffer: &mut [u8], have: usize, want: usize) -> Result<usize, Errno>
+    requires { (have < want) × (want ≤ length buffer.old) }
+    ensures same_length { length buffer.new ≡ length buffer.old }
+    always io { specs.Own (specs.Reads 0 (want - have) io.old) io.log }
+    ensures io {
+        (it : specs.Reads 0 (want - have) io.old io.new)
+        × (take (have + specs.count_of it.call) buffer.new ≡ take have buffer.old ++ specs.bytes_read it.call)
+        × (result ≡ specs.decode Ok (λ error. Err (record { field-0 = error })) it.call.result)
+    }
+{
+    let (_, rest) = buffer.split_at_mut(have);
+    let (part, _) = rest.split_at_mut(want - have);
+    io::read(INPUT, part)
+}
+
+/// Answers one request. Gives 0 if the answer couldn't be written.
+fn reply(request: &[u8], numbers: &mut [u32]) -> Result<usize, Errno>
+    requires { specs.IsWhole request.now × (length request.now ≤ 4 * length numbers.old) × (length request.now ≤ 1048576) }
+    ensures same_length { length numbers.new ≡ length numbers.old }
+    requires io { specs.Served io.old request.now }
+    always io { specs.Own specs.Serving io.log }
+    ensures io { (count : ℕ) → result ≡ Ok (suc count) → specs.Served io.new [] }
+{
+    let count = read_words(request, numbers);
+    let verdict = if answer(numbers.split_at(count).0) { 1 } else { 0 };
+    io::write(OUTPUT, &[verdict])
+}
+
+fn serve() -> Result<(), Errno>
+    requires io { specs.Served io.old [] }
+    always io { specs.Own specs.Serving io.log }
+{
+    let mut bytes = [0u8; 1048576];
+    let mut numbers = [0u32; 262144];
+    let mut have = 0;
+    let mut want = 4;
+    loop {
+        let count = read_more(&mut bytes, have, want)?;
+        if count == 0 {
+            return Ok(());
+        }
+        have += count;
+        if have == want {
+            if want == 4 {
+                let total = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+                if total < 8 || total > 262144 {
+                    return Ok(());
+                }
+                want = 4 * total;
+            } else {
+                let written = reply(bytes.split_at(have).0, &mut numbers)?;
+                if written == 0 {
+                    return Ok(());
+                }
+                have = 0;
+                want = 4;
+            }
+        }
+    }
+}
+
+fn main() -> u8
+    always io { specs.Own specs.Serving io.log }
+{
+    match serve() {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}

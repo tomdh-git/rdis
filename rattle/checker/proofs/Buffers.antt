@@ -1,0 +1,65 @@
+-- Lists of bytes. Nothing here is about the program.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.gates.specs use words
+from native.List use get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub append_nil : (a : List ℕ) → a ++ [] ≡ a
+append_nil [] = refl
+append_nil (x ∷ a) = ap (x ∷◌) (append_nil a)
+
+pub append_append : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_append [] _ _ = refl
+append_append (x ∷ a) b c = ap (x ∷◌) (append_append a b c)
+
+pub length_append : (a b : List ℕ) → length (a ++ b) ≡ length a + length b
+length_append [] _ = omega
+length_append (_ ∷ a) b = omega (length_append a b)
+
+pub length_take : (count : ℕ) (a : List ℕ) → count ≤ length a → length (take count a) ≡ count
+length_take zero a few = refl
+length_take (suc count) [] few = absurd (omega few)
+length_take (suc count) (x ∷ a) few = ap suc (length_take count a (omega few))
+
+pub take_front : (count : ℕ) (a b : List ℕ) → count ≤ length a → take count (a ++ b) ≡ take count a
+take_front zero _ _ _ = refl
+take_front (suc _) [] _ few = absurd (omega few)
+take_front (suc count) (x ∷ a) b few = ap (x ∷◌) (take_front count a b (omega few))
+
+-- What a read into the middle of the buffer leaves at its start.
+pub filled : (have count : ℕ) (old part after : List ℕ) → have ≤ length old → count ≤ length part
+  → take (have + count) (take have old ++ (part ++ after)) ≡ take have old ++ take count part
+filled zero count old part after _ fits =
+  let same : 0 + count ≡ count = omega in
+  ap (λ n. take n (part ++ after)) same ∙ take_front count part after fits
+filled (suc have) count [] part after room fits = absurd (omega room)
+filled (suc have) count (x ∷ old) part after room fits =
+  let same : suc have + count ≡ suc (have + count) = omega in
+  ap (λ n. take n (x ∷ (take have old ++ (part ++ after)))) same
+    ∙ ap (x ∷◌) (filled have count old part after (omega room) fits)
+
+-- More bytes don't change the first number.
+pub first_stays : (bytes more : List ℕ) (total : ℕ)
+  → get_elem? (words bytes) 0 ≡ some total → get_elem? (words (bytes ++ more)) 0 ≡ some total
+first_stays [] more total is = absurd cc
+first_stays (_ ∷ []) more total is = absurd cc
+first_stays (_ ∷ _ ∷ []) more total is = absurd cc
+first_stays (_ ∷ _ ∷ _ ∷ []) more total is = absurd cc
+first_stays (a ∷ b ∷ c ∷ d ∷ rest) more total is = is
+
+pub first_number : (bytes : List ℕ) (a b c d : ℕ)
+  → get_elem? bytes 0 ≡ some a → get_elem? bytes 1 ≡ some b → get_elem? bytes 2 ≡ some c → get_elem? bytes 3 ≡ some d
+  → get_elem? (words (take 4 bytes)) 0 ≡ some (a + 256 * (b + 256 * (c + 256 * (d + 256 * 0))))
+first_number [] a b c d is_a is_b is_c is_d = absurd cc
+first_number (_ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+first_number (_ ∷ _ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+first_number (_ ∷ _ ∷ _ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+first_number (w ∷ x ∷ y ∷ z ∷ rest) a b c d is_a is_b is_c is_d =
+  let one : w ≡ a = cc in let two : x ≡ b = cc in let three : y ≡ c = cc in let four : z ≡ d = cc in
+  ap some (ap (λ n. n + 256 * (x + 256 * (y + 256 * (z + 256 * 0)))) one
+    ∙ ap (λ n. a + 256 * (n + 256 * (y + 256 * (z + 256 * 0)))) two
+    ∙ ap (λ n. a + 256 * (b + 256 * (n + 256 * (z + 256 * 0)))) three
+    ∙ ap (λ n. a + 256 * (b + 256 * (c + 256 * (n + 256 * 0)))) four)

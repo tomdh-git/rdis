@@ -1,0 +1,37 @@
+-- What the program claims of its system calls.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.gates.specs use IsRight, words
+pub from Rattle.std.specs.System.Io use Own, Reads, bytes_read, count_of, decode
+from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer, joined
+from RattleLanguage.Options use all
+from native.List use get_elem?, length
+from std.Bool use Bool, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub is_serving : Exchange → Bool
+is_serving call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+-- A request starts with the count of its numbers. So its bytes say where it ends, and the next one starts.
+abbrev pub IsWhole : List ℕ → Type 0
+IsWhole request = (total : ℕ) × (get_elem? (words request) 0 ≡ some total) × (length request ≡ 4 * total)
+
+-- One byte for each request, and it is 1 only if the gates of the request are exact.
+abbrev pub Verdicts : (requests : List (List ℕ)) (bytes : List ℕ) → Type 0
+Verdicts [] [] = Unit {0}
+Verdicts [] (_ ∷ _) = ⊥
+Verdicts (_ ∷ _) [] = ⊥
+Verdicts (request ∷ requests) (byte ∷ bytes) =
+    IsWhole request × (byte ≡ 1 → IsRight (words request)) × Verdicts requests bytes
+
+-- All that it has read is requests, which it has answered, and then `waiting`. It has only read and written.
+abbrev pub Served : List Exchange → (waiting : List ℕ) → Type 0
+Served calls waiting =
+    (all is_serving calls ≡ true)
+    × (requests : List (List ℕ)) × (joined requests ++ waiting ≡ bytes_in 0 calls) × Verdicts requests (bytes_out 1 calls)
+
+-- At any time, what waits is at most one request of the largest size.
+abbrev pub Serving : List Exchange → Type 0
+Serving calls = (waiting : List ℕ) × Served calls waiting × (length waiting ≤ 1048576)

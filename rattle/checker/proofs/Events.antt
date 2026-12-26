@@ -1,0 +1,76 @@
+-- What one more read or write does to what has been served. After the example `cat` of Rattle's own tests.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.checker.crate.proofs.Buffers use append_append, append_nil, length_append
+from Rattle.checker.specs use IsWhole, Served, Serving, Verdicts, is_serving
+from Rattle.gates.specs use IsRight, words
+from Rattle.std.specs.Lemmas.Io use
+    all_and_one_more, is_a_read, is_a_write, joined_append, or_true, read_adds_input, read_adds_no_output,
+    write_adds_no_input, write_adds_output
+from Rattle.std.specs.System.Io use
+    Exchange, Reads, Writes, bytes_in, bytes_out, bytes_read, count_of, is_transfer, joined
+from native.List use length, take
+from std.Bool use true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+one_more_verdict : (requests : List (List ℕ)) (bytes : List ℕ) (request : List ℕ) (byte : ℕ)
+  → Verdicts requests bytes → IsWhole request → (byte ≡ 1 → IsRight (words request))
+  → Verdicts (requests ++ [ request ]) (bytes ++ [ byte ])
+one_more_verdict [] [] request byte _ whole right = (whole, right, tt)
+one_more_verdict [] (_ ∷ _) request byte before whole right = absurd before
+one_more_verdict (_ ∷ _) [] request byte before whole right = absurd before
+one_more_verdict (_ ∷ requests) (_ ∷ bytes) request byte before whole right =
+  (before.0, before.1, one_more_verdict requests bytes request byte before.2 whole right)
+
+mod _ {io after : List Exchange} where
+  only_serves : (call : Exchange) → io ++ [ call ] ≡ after → is_serving call ≡ true
+    → all is_serving io ≡ true → all is_serving after ≡ true
+  only_serves call is_next serves before =
+    ap (all is_serving) (sym is_next) ∙ all_and_one_more is_serving io call serves ∙ before
+
+  pub after_read : {size : ℕ} (waiting : List ℕ) (it : Reads 0 size io after)
+    → Served io waiting → Served after (waiting ++ bytes_read it.call)
+  after_read waiting it (serves, requests, reads, verdicts) =
+    (only_serves it.call it.is_next (ap (◌|| is_transfer "write" 1 it.call) (is_a_read it)) serves,
+      requests,
+      sym (append_append (joined requests) waiting (bytes_read it.call))
+        ∙ ap (◌++ bytes_read it.call) reads ∙ sym (read_adds_input it),
+      subst (Verdicts requests) (sym (read_adds_no_output it 1 ∙ append_nil (bytes_out 1 io))) verdicts)
+
+  pub read_serves : (size : ℕ) (waiting : List ℕ) (it : Reads 0 size io after)
+    → Served io waiting → length waiting + size ≤ 1048576 → Serving after
+  read_serves size waiting it before few =
+    (waiting ++ bytes_read it.call, after_read waiting it before,
+      omega (length_append waiting (bytes_read it.call), it.has_bytes, it.at_most, few))
+
+  pub after_write : (request : List ℕ) (byte : ℕ) (it : Writes 1 [ byte ] io after)
+    → Served io request → IsWhole request → (byte ≡ 1 → IsRight (words request))
+    → ((count_of it.call ≡ 0) × Served after request) ⊎ ((count_of it.call ≡ 1) × Served after [])
+  after_write request byte it (serves, requests, reads, verdicts) whole right =
+    let still = only_serves it.call it.is_next
+        (ap (is_transfer "read" 0 it.call ||◌) (is_a_write it) ∙ or_true _) serves in
+    let same_input : bytes_in 0 after ≡ bytes_in 0 io = write_adds_no_input it 0 ∙ append_nil (bytes_in 0 io) in
+    let cases : (count_of it.call ≡ 0) ⊎ (count_of it.call ≡ 1) = omega it.at_most in
+    elim cases [
+      inl none_taken ↦ inl (none_taken, still, requests, reads ∙ sym same_input,
+        subst (Verdicts requests)
+          (sym (write_adds_output it ∙ ap (λ n. bytes_out 1 io ++ take n [ byte ]) none_taken ∙ append_nil (bytes_out 1 io)))
+          verdicts)
+    | inr one_taken ↦ inr (one_taken, still, requests ++ [ request ],
+        append_nil (joined (requests ++ [ request ]))
+          ∙ joined_append requests [ request ]
+          ∙ ap (joined requests ++◌) (append_nil request)
+          ∙ reads ∙ sym same_input,
+        subst (Verdicts (requests ++ [ request ]))
+          (sym (write_adds_output it ∙ ap (λ n. bytes_out 1 io ++ take n [ byte ]) one_taken))
+          (one_more_verdict requests (bytes_out 1 io) request byte verdicts whole right)) ]
+
+  pub write_serves : (request : List ℕ) (byte : ℕ) (it : Writes 1 [ byte ] io after)
+    → Served io request → IsWhole request → (byte ≡ 1 → IsRight (words request))
+    → length request ≤ 1048576 → Serving after
+  write_serves request byte it before whole right few =
+    elim (after_write request byte it before whole right) [
+      inl still ↦ (request, still.1, few)
+    | inr done ↦ ([], done.1, omega) ]

@@ -1,5 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
+package(default_visibility = ["//visibility:public"])
+
 rattle_library(
     name = "gates",
     deps = ["@rattle//library/std"],
