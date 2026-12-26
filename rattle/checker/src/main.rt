@@ -3,6 +3,8 @@
 
 #![never_panics]
 
+ghost { from Prim.Native.Nat use suc };
+
 use gates::{answer, read_words};
 use std::io::{self, Errno};
 

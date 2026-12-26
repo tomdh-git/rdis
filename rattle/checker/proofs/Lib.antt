@@ -4,7 +4,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 mod Buffers
 mod Events
 
+from Rattle.checker.crate.needs use read_more-returns-goal, reply-returns-goal, reply-write-always-goal
+from Rattle.checker.crate.proofs.Events use has_answered, has_filled, write_serves
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.gates.specs use IsRight
+from RattleStatements.Proofs.OwnCalls use own_steps
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -20,3 +24,32 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto, elements)
+
+pub read_more-returns {𝓁} : read_more-returns-goal {𝓁}
+read_more-returns known = record {
+  plain = record { same_length = grind };
+  io = has_filled _ _ _ known.args.have known.args.buffer.old known.borrow-read.new known.split_at_mut-part.result.1.new _
+    (grind lengths) (omega known.requires.plain) known.borrow-read.length
+    (known.end-buffer ∙ known.split_at_mut-rest.ensures.writes_back ∙ grind)
+    known.read.ensures.io;
+}
+
+pub reply-write-always {𝓁} : reply-write-always-goal {𝓁}
+reply-write-always known =
+  own_steps λ _. write_serves known.args.request.now known.if-answer.verdict known.requires.io known.requires.plain.0
+    (elim known.if-answer.branch [
+      inl way ↦ (λ _. subst IsRight (known.split_at.ensures.front ∙ known.read_words-count.ensures.value)
+        (known.answer.ensures.value way.if-answer.is))
+    | inr way ↦ (λ one. absurd (omega (way.verdict-is, one))) ])
+    known.requires.plain.2
+
+pub reply-returns {𝓁} : reply-returns-goal {𝓁}
+reply-returns known = record {
+  plain = record { same_length = grind };
+  io = λ count. has_answered _ known.args.request.now known.if-answer.verdict count known.requires.io known.requires.plain.0
+    (elim known.if-answer.branch [
+      inl way ↦ (λ _. subst IsRight (known.split_at.ensures.front ∙ known.read_words-count.ensures.value)
+        (known.answer.ensures.value way.if-answer.is))
+    | inr way ↦ (λ one. absurd (omega (way.verdict-is, one))) ])
+    known.write.ensures.io;
+}

@@ -1,14 +1,18 @@
 -- What one more read or write does to what has been served. After the example `cat` of Rattle's own tests.
 
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.checker.crate.proofs.Buffers use append_append, append_nil, length_append
+from Rattle.checker.crate.proofs.Buffers use append_append, append_nil, filled, length_append
 from Rattle.checker.specs use IsWhole, Served, Serving, Verdicts, is_serving
 from Rattle.gates.specs use IsRight, words
 from Rattle.std.specs.Lemmas.Io use
-    all_and_one_more, is_a_read, is_a_write, joined_append, or_true, read_adds_input, read_adds_no_output,
+    all_and_one_more, count_is, is_a_read, is_a_write, joined_append, or_true, read_adds_input, read_adds_no_output,
     write_adds_no_input, write_adds_output
 from Rattle.std.specs.System.Io use
-    Exchange, Reads, Writes, bytes_in, bytes_out, bytes_read, count_of, is_transfer, joined
+    Exchange, Reads, StartsWith, Writes, bytes_in, bytes_out, bytes_read, count_of, decode, is_transfer, joined
+from Rattle.std.types use io-Errno
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLanguage.Options use all
 from native.List use length, take
 from std.Bool use true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -39,9 +43,9 @@ mod _ {io after : List Exchange} where
         ∙ ap (◌++ bytes_read it.call) reads ∙ sym (read_adds_input it),
       subst (Verdicts requests) (sym (read_adds_no_output it 1 ∙ append_nil (bytes_out 1 io))) verdicts)
 
-  pub read_serves : (size : ℕ) (waiting : List ℕ) (it : Reads 0 size io after)
-    → Served io waiting → length waiting + size ≤ 1048576 → Serving after
-  read_serves size waiting it before few =
+  pub read_serves : (size : ℕ) (waiting : List ℕ)
+    → Served io waiting → length waiting + size ≤ 1048576 → Reads 0 size io after → Serving after
+  read_serves size waiting before few it =
     (waiting ++ bytes_read it.call, after_read waiting it before,
       omega (length_append waiting (bytes_read it.call), it.has_bytes, it.at_most, few))
 
@@ -67,10 +71,51 @@ mod _ {io after : List Exchange} where
           (sym (write_adds_output it ∙ ap (λ n. bytes_out 1 io ++ take n [ byte ]) one_taken))
           (one_more_verdict requests (bytes_out 1 io) request byte verdicts whole right)) ]
 
-  pub write_serves : (request : List ℕ) (byte : ℕ) (it : Writes 1 [ byte ] io after)
+  pub write_serves : (request : List ℕ) (byte : ℕ)
     → Served io request → IsWhole request → (byte ≡ 1 → IsRight (words request))
-    → length request ≤ 1048576 → Serving after
-  write_serves request byte it before whole right few =
+    → length request ≤ 1048576 → Writes 1 [ byte ] io after → Serving after
+  write_serves request byte before whole right few it =
     elim (after_write request byte it before whole right) [
       inl still ↦ (request, still.1, few)
     | inr done ↦ ([], done.1, omega) ]
+
+  mod _ (result : Result ℕ io-Errno) where
+    abbrev as_error : ℕ → Result ℕ io-Errno
+    as_error error = Err (record { field-0 = error })
+
+    counted : (call : Exchange) (answer : ℤ) (count : ℕ)
+      → call.result ≡ answer → result ≡ decode Ok as_error answer → result ≡ Ok count → count_of call ≡ count
+    counted call (pos given) count answered is ok =
+      let same : given ≡ count = cc in count_is call given answered ∙ same
+    counted call (negsuc _) count answered is ok = absurd cc
+
+    pub count_read : {size count : ℕ} (it : Reads 0 size io after)
+      → result ≡ decode Ok as_error it.call.result → result ≡ Ok count → count_of it.call ≡ count
+    count_read {count = count} it is ok = counted it.call it.call.result count refl is ok
+
+    -- A byte that was taken was the answer.
+    pub has_answered : (request : List ℕ) (byte count : ℕ)
+      → Served io request → IsWhole request → (byte ≡ 1 → IsRight (words request))
+      → (it : Writes 1 [ byte ] io after) × (result ≡ decode Ok as_error it.call.result)
+      → result ≡ Ok (suc count) → Served after []
+    has_answered request byte count before whole right (it, is) ok =
+      let some_taken : count_of it.call ≡ suc count = counted it.call it.call.result (suc count) refl is ok in
+      elim (after_write request byte it before whole right) [
+        inl nothing ↦ absurd (omega (nothing.0, some_taken))
+      | inr done ↦ done.1 ]
+
+    -- A read into the middle of the buffer.
+    pub has_filled : (size room have : ℕ) (old part rest new : List ℕ)
+      → size ≡ room → have ≤ length old → length part ≡ size → new ≡ take have old ++ (part ++ rest)
+      → (it : Reads 0 size io after) × StartsWith part it.call × (result ≡ decode Ok as_error it.call.result)
+      → (it : Reads 0 room io after) × (take (have + count_of it.call) new ≡ take have old ++ bytes_read it.call)
+        × (result ≡ decode Ok as_error it.call.result)
+    has_filled size room have old part rest new same fits whole is_new (it, starts, is) =
+      subst (λ n. (it : Reads 0 n io after) × (take (have + count_of it.call) new ≡ take have old ++ bytes_read it.call)
+          × (result ≡ decode Ok as_error it.call.result))
+        same
+        (it,
+          ap (take (have + count_of it.call)) is_new
+            ∙ filled have (count_of it.call) old part rest fits (omega (it.at_most, whole))
+            ∙ ap (take have old ++◌) starts,
+          is)

@@ -21,7 +21,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 -- The buffer starts with what waits. It is the start of a request whose size is known once four bytes are there.
 abbrev pub serve {𝓁} : serve-given {𝓁, _}
 serve = record {
-  loop-have = λ now.
+  loop-count = λ now.
     Served now.io.now (take now.have now.bytes)
     × (now.have < now.want) × (now.want ≤ 1048576)
     × (length now.bytes ≡ 1048576) × (length now.numbers ≡ 262144)
