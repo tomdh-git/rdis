@@ -104,7 +104,7 @@ serve-loop-count-preserved known =
                  ∙ number ∙ ap Some (sym (first.total.is ∙ first.from_le_bytes.ensures.value.0)),
                first.want.is)))
       | inr rest ↦ rw (rest.numbers-is, rest.have-is, rest.want-is, rest.io-is)
-          (let taken = not_nothing rest.reply-written.result rest.in_ok-written.field-0 rest.in_ok-written.is rest.if-written-eq0.is in
+          (let taken = not_nothing {io = []} {after = []} rest.reply-written.result rest.in_ok-written.field-0 rest.in_ok-written.is rest.if-written-eq0.is in
            (rest.reply-written.ensures.io taken.0 taken.1, omega, omega,
              size, rest.reply-written.ensures.plain.same_length ∙ was.4, inl refl)) ])
   | inr way ↦ rw (way.numbers-is, way.have-is, way.want-is, way.io-is)
