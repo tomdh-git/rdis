@@ -1,0 +1,16 @@
+[package]
+name = "rattle-windows"
+version = "0.1.0"
+edition = "2021"
+description = "Runs a statically linked Rattle program (x86-64 Linux) inside a Windows process"
+
+[dependencies]
+iced-x86 = "1.21"
+
+[dev-dependencies]
+iced-x86 = { version = "1.21", features = ["code_asm"] }
+
+[profile.release]
+opt-level = 3
+
+[workspace]

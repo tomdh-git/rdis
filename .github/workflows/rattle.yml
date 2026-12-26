@@ -47,6 +47,15 @@ jobs:
         working-directory: rattle/theory
         run: ../../antt-bin/antt check --no-cache src
 
+  loader:
+    name: Test the Windows loader
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: rattle/windows
+        run: cargo test --release
+
   find:
     name: Look for a finished compiler
     runs-on: ubuntu-24.04
@@ -150,3 +159,20 @@ jobs:
         with:
           name: rattle-core
           path: out
+
+  windows:
+    name: Run a real Rattle program on Windows
+    needs: check
+    if: ${{ !cancelled() && needs.check.result != 'skipped' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-core
+          path: out
+      - working-directory: rattle/windows
+        env:
+          RATTLE_ELF: ${{ github.workspace }}\out\cat
+        run: cargo test --release

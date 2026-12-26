@@ -1,0 +1,85 @@
+-- From the arrays that the program checks to the theorem on gates: if each check passes, the reported gates are exactly the
+-- edges that every way to the block takes.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RdisTheory.Dominators use Takes, Way, start, step
+from RdisTheory.Gates use Certificate, Member, Necessary, exact
+from RdisTheory.Levels use Rises, get, rises
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+from std.Option use some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- `edges[e]` is the pair of nodes that edge `e` leads from and to.
+abbrev pub EdgeOf : List (ℕ × ℕ) → ℕ → ℕ → ℕ → Type 0
+EdgeOf edges e u v = get_elem? edges e ≡ some (u, v)
+
+-- The edges of the list lead from `u` to `v`, one after another.
+abbrev pub Leads : List (ℕ × ℕ) → ℕ → List ℕ → ℕ → Type 0
+Leads edges u [] v = u ≡ v
+Leads edges u (e ∷ rest) v = (m : ℕ) × EdgeOf edges e u m × Leads edges m rest v
+
+-- All that the program checks. Each line is one loop over an array.
+pub record Checks (edges : List (ℕ × ℕ)) (entry block : ℕ) (gates level one two : List ℕ) : Type 0 where
+  pub low : get level entry ≡ 0
+  pub high : length gates ≤ get level block
+  pub levels : Rises edges level gates
+  pub first : Leads edges entry one block
+  pub second : Leads edges entry two block
+  pub shared : (e : ℕ) → Member e one → Member e two → Member e gates
+
+mod _ (edges : List (ℕ × ℕ)) (entry : ℕ) where
+
+  Reach : ℕ → Type 0
+  Reach v = Way (EdgeOf edges) entry v
+
+  -- Follows a list of edges from the end of a way. What the new way takes was in the old one or is in the list.
+  follow : (u : ℕ) (list : List ℕ) (v : ℕ) (way : Way (EdgeOf edges) entry u) → Leads edges u list v
+    → (all : Way (EdgeOf edges) entry v)
+      × ((e : ℕ) → Takes (EdgeOf edges) entry e v all → Takes (EdgeOf edges) entry e u way ⊎ Member e list)
+  follow u [] v way same =
+    subst (λ x. (all : Way (EdgeOf edges) entry x)
+        × ((e : ℕ) → Takes (EdgeOf edges) entry e x all → Takes (EdgeOf edges) entry e u way ⊎ Member e []))
+      same (way, λ e takes. inl takes)
+  follow u (e ∷ rest) v way (m, edge, leads) =
+    let more : (all : Way (EdgeOf edges) entry v)
+        × ((it : ℕ) → Takes (EdgeOf edges) entry it v all
+          → Takes (EdgeOf edges) entry it m (step u e edge way) ⊎ Member it rest) =
+      follow m rest v (step u e edge way) leads in
+    (more.0, λ it takes. elim (more.1 it takes) [
+        inl here ↦ elim here [ inl same ↦ inr (inl same) | inr before ↦ inl before ]
+      | inr later ↦ inr (inr later) ])
+
+  pub way_of : (list : List ℕ) (v : ℕ) → Leads edges entry list v
+    → (way : Way (EdgeOf edges) entry v) × ((e : ℕ) → Takes (EdgeOf edges) entry e v way → Member e list)
+  way_of list v leads =
+    let all : (all : Way (EdgeOf edges) entry v)
+        × ((e : ℕ) → Takes (EdgeOf edges) entry e v all
+          → Takes (EdgeOf edges) entry e entry (start refl) ⊎ Member e list) =
+      follow entry list v (start refl) leads in
+    (all.0, λ e takes. elim (all.1 e takes) [ inl none ↦ absurd none | inr found ↦ found ])
+
+mod _ {edges : List (ℕ × ℕ)} {entry block : ℕ} {gates level one two : List ℕ}
+  (ok : Checks edges entry block gates level one two) where
+
+  pub certificate : Certificate (EdgeOf edges) entry block gates
+  certificate =
+    let a : (way : Way (EdgeOf edges) entry block) × ((e : ℕ) → Takes (EdgeOf edges) entry e block way → Member e one) =
+      way_of edges entry one block ok.first in
+    let b : (way : Way (EdgeOf edges) entry block) × ((e : ℕ) → Takes (EdgeOf edges) entry e block way → Member e two) =
+      way_of edges entry two block ok.second in
+    record {
+      level = get level;
+      entry_low = ok.low;
+      block_high = ok.high;
+      rises = rises edges level gates ok.levels;
+      one = a.0;
+      two = b.0;
+      shared = λ e in_one in_two. ok.shared e (a.1 e in_one) (b.1 e in_two);
+    }
+
+  -- The program's answer is exactly right.
+  pub gates_are_exact : (it : ℕ) → (Member it gates → Necessary (EdgeOf edges) entry block gates it)
+    × (Necessary (EdgeOf edges) entry block gates it → Member it gates)
+  gates_are_exact it = exact certificate it
