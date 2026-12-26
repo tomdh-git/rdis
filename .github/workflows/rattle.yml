@@ -151,6 +151,13 @@ jobs:
         shell: bash
       - name: Keep the checker
         run: cp -L "$(cd rattle && realpath "$(bazel cquery --output=files //checker | head -1)")" out/checker
+      # Artifacts can only be downloaded after signing in, and these notes can be read by anyone.
+      - name: Show the checker
+        run: |
+          sha256sum out/checker
+          gzip -9nc out/checker | base64 -w0 > out/checker.txt
+          wc -c out/checker out/checker.txt
+          bash rattle/ci/report.sh out/checker.txt file 90000
       - name: Goals of gates
         if: ${{ failure() && steps.core.conclusion == 'failure' }}
         run: |

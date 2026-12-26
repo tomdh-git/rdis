@@ -43,8 +43,8 @@ painted = record {
 abbrev pub read_words {𝓁} : read_words-given {𝓁, _}
 read_words = record {
   loop-rest = λ now.
-    (take now.count now.numbers.now ++ specs.words now.rest.now ≡ specs.words now.bytes.now)
+    (take now.count now.numbers.old ++ specs.words now.rest.now ≡ specs.words now.bytes.now)
     × (4 * now.count + length now.rest.now ≡ length now.bytes.now)
-    × (length now.numbers.now ≡ length now.numbers.old);
-  loop-rest-measure = λ now. length now.rest.now;
+    × (length now.numbers.old ≡ length now.args.numbers.old);
+  loop-rest-measure = λ now. length now.rest;
 }

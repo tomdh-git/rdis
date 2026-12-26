@@ -18,7 +18,7 @@ use std::mem::offset_of;
 use std::sync::Once;
 
 const PAGE: usize = 4096;
-const STACK: usize = 1 << 20;
+const STACK: usize = 8 << 20;
 /// Room under the program's stack for Windows to describe a fault, which it does on the stack in use.
 const UNDER_STACK: usize = 1 << 16;
 const THUNK: usize = 32;
