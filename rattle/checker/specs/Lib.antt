@@ -1,6 +1,6 @@
 -- What the program claims of its system calls.
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.gates.specs use IsRight, words
 pub from Rattle.std.specs.System.Io use Own, Reads, bytes_read, count_of, decode
 from Rattle.std.specs.System.Io use Exchange, bytes_in, bytes_out, is_transfer, joined
@@ -8,6 +8,7 @@ from RattleLanguage.Options use all
 from native.List use get_elem?, length
 from std.Bool use Bool, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -17,6 +18,11 @@ is_serving call = is_transfer "read" 0 call || is_transfer "write" 1 call
 -- A request starts with the count of its numbers. So its bytes say where it ends, and the next one starts.
 abbrev pub IsWhole : List ℕ → Type 0
 IsWhole request = (total : ℕ) × (get_elem? (words request) 0 ≡ some total) × (length request ≡ 4 * total)
+
+-- How many bytes to wait for: first the four that say how long the request is, and then all of it.
+abbrev pub Wants : (waiting : List ℕ) (want : ℕ) → Type 0
+Wants waiting want =
+    (want ≡ 4) ⊎ ((total : ℕ) × (4 < want) × (get_elem? (words waiting) 0 ≡ some total) × (want ≡ 4 * total))
 
 -- One byte for each request, and it is 1 only if the gates of the request are exact.
 abbrev pub Verdicts : (requests : List (List ℕ)) (bytes : List ℕ) → Type 0

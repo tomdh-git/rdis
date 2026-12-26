@@ -4,10 +4,15 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 mod Buffers
 mod Events
 
-from Rattle.checker.crate.needs use read_more-returns-goal, reply-returns-goal, reply-write-always-goal
-from Rattle.checker.crate.proofs.Events use has_answered, has_filled, write_serves
+from Rattle.checker.crate.needs use
+    read_more-returns-goal, reply-returns-goal, reply-write-always-goal, serve-loop-count-preserved-goal,
+    serve-read_more-count-always-goal, serve-reply-written-requires-goal
+from Rattle.checker.crate.proofs.Events use
+    has_answered, has_filled, has_more, not_nothing, read_serves, write_serves
+from Rattle.checker.crate.proofs.Buffers use first_number
+from Rattle.checker.specs use IsWhole, Served, Wants
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.gates.specs use IsRight
+from Rattle.gates.specs use IsRight, words
 from RattleStatements.Proofs.OwnCalls use own_steps
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -53,3 +58,54 @@ reply-returns known = record {
     | inr way ↦ (λ one. absurd (omega (way.verdict-is, one))) ])
     known.write.ensures.io;
 }
+
+pub serve-read_more-count-always {𝓁} : serve-read_more-count-always-goal {𝓁}
+serve-read_more-count-always known =
+  let was = known.loop-count.invariant in
+  own_steps λ _. read_serves _ (take known.loop-count.have known.loop-count.bytes) was.0
+    (omega (lengths, was.1, was.2, was.3))
+
+pub serve-reply-written-requires {𝓁} : serve-reply-written-requires-goal {𝓁}
+serve-reply-written-requires known =
+  let was = known.loop-count.invariant in
+  let more = has_more known.read_more-count.result _ known.loop-count.have known.in_ok-count.field-0 known.have.result
+      known.loop-count.want known.loop-count.bytes known.borrow-read_more.new
+      was.0 was.5 known.read_more-count.ensures.io known.in_ok-count.is known.have.is in
+  let size : length known.borrow-read_more.new ≡ 1048576 = known.read_more-count.ensures.plain.same_length ∙ was.3 in
+  let request = known.split_at.result.0.now in
+  let is : take known.have.result known.borrow-read_more.new ≡ request = sym known.split_at.ensures.front in
+  let long : length request ≡ known.loop-count.want = omega (lengths, ap length is, size, was.2, known.if-have-want.is) in
+  let whole : IsWhole request = elim more.2 [
+      inl first ↦ absurd (known.if-want-eq4.is first)
+    | inr (total, _, head, is_want) ↦
+        (total, subst (λ l. get_elem? (words l) 0 ≡ Some total) is head, long ∙ is_want) ] in
+  record {
+    plain = (whole, omega (long, was.2, was.4), omega (long, was.2));
+    io = subst (Served known.read_more-count.io) is more.0;
+  }
+
+pub serve-loop-count-preserved {𝓁} : serve-loop-count-preserved-goal {𝓁}
+serve-loop-count-preserved known =
+  let was = known.loop-count.invariant in
+  let more = has_more known.read_more-count.result _ known.loop-count.have known.in_ok-count.field-0 known.have.result
+      known.loop-count.want known.loop-count.bytes known.borrow-read_more.new
+      was.0 was.5 known.read_more-count.ensures.io known.in_ok-count.is known.have.is in
+  let size : length known.borrow-read_more.new ≡ 1048576 = known.read_more-count.ensures.plain.same_length ∙ was.3 in
+  elim known.if-have-want.branch [
+    inl way ↦ rw (way.numbers-is, way.have-is, way.want-is, way.io-is) (elim way.if-want-eq4.branch [
+        inl first ↦ rw (first.numbers-is, first.have-is, first.want-is, first.io-is)
+          (let four : 4 ≡ known.have.result = omega (way.if-have-want.is, first.if-want-eq4.is) in
+           let number = first_number known.borrow-read_more.new _ _ _ _
+               first.element-bytes.is first.element-bytes-2.is first.element-bytes-3.is first.element-bytes-4.is in
+           (more.0, omega (four, first.want.is, first.if-total-lt8.is), omega (first.want.is, first.if-total-gt262144.is),
+             size, was.4,
+             inr (first.total.result, omega (first.want.is, first.if-total-lt8.is),
+               ap (λ n. get_elem? (words (take n known.borrow-read_more.new)) 0) (sym four)
+                 ∙ number ∙ ap Some (sym (first.total.is ∙ first.from_le_bytes.ensures.value.0)),
+               first.want.is)))
+      | inr rest ↦ rw (rest.numbers-is, rest.have-is, rest.want-is, rest.io-is)
+          (let taken = not_nothing rest.reply-written.result rest.in_ok-written.field-0 rest.in_ok-written.is rest.if-written-eq0.is in
+           (rest.reply-written.ensures.io taken.0 taken.1, omega, omega,
+             size, rest.reply-written.ensures.plain.same_length ∙ was.4, inl refl)) ])
+  | inr way ↦ rw (way.numbers-is, way.have-is, way.want-is, way.io-is)
+      (more.0, omega (more.1, was.1, way.if-have-want.is), was.2, size, was.4, more.2) ]

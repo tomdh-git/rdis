@@ -2,8 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.checker.crate.given use serve-given
-from Rattle.checker.specs use Served
-from Rattle.gates.specs use words
+from Rattle.checker.specs use Served, Wants
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -25,6 +24,5 @@ serve = record {
     Served now.io.now (take now.have now.bytes)
     × (now.have < now.want) × (now.want ≤ 1048576)
     × (length now.bytes ≡ 1048576) × (length now.numbers ≡ 262144)
-    × ((now.want ≡ 4)
-      ⊎ ((total : ℕ) × (4 < now.want) × (get_elem? (words (take now.have now.bytes)) 0 ≡ Some total) × (now.want ≡ 4 * total)));
+    × Wants (take now.have now.bytes) now.want;
 }

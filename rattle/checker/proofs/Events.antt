@@ -1,8 +1,8 @@
 -- What one more read or write does to what has been served. After the example `cat` of Rattle's own tests.
 
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.checker.crate.proofs.Buffers use append_append, append_nil, filled, length_append
-from Rattle.checker.specs use IsWhole, Served, Serving, Verdicts, is_serving
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.checker.crate.proofs.Buffers use append_append, append_nil, filled, first_stays, length_append
+from Rattle.checker.specs use IsWhole, Served, Serving, Verdicts, Wants, is_serving
 from Rattle.gates.specs use IsRight, words
 from Rattle.std.specs.Lemmas.Io use
     all_and_one_more, count_is, is_a_read, is_a_write, joined_append, or_true, read_adds_input, read_adds_no_output,
@@ -13,10 +13,11 @@ from Rattle.std.types use io-Errno
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from RattleLanguage.Options use all
-from native.List use length, take
+from native.List use get_elem?, length, take
 from std.Bool use true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 one_more_verdict : (requests : List (List ℕ)) (bytes : List ℕ) (request : List ℕ) (byte : ℕ)
@@ -58,18 +59,18 @@ mod _ {io after : List Exchange} where
     let same_input : bytes_in 0 after ≡ bytes_in 0 io = write_adds_no_input it 0 ∙ append_nil (bytes_in 0 io) in
     let cases : (count_of it.call ≡ 0) ⊎ (count_of it.call ≡ 1) = omega it.at_most in
     elim cases [
-      inl none_taken ↦ inl (none_taken, still, requests, reads ∙ sym same_input,
+      inl none_taken ↦ inl (none_taken, (still, requests, reads ∙ sym same_input,
         subst (Verdicts requests)
           (sym (write_adds_output it ∙ ap (λ n. bytes_out 1 io ++ take n [ byte ]) none_taken ∙ append_nil (bytes_out 1 io)))
-          verdicts)
-    | inr one_taken ↦ inr (one_taken, still, requests ++ [ request ],
+          verdicts))
+    | inr one_taken ↦ inr (one_taken, (still, requests ++ [ request ],
         append_nil (joined (requests ++ [ request ]))
           ∙ joined_append requests [ request ]
           ∙ ap (joined requests ++◌) (append_nil request)
           ∙ reads ∙ sym same_input,
         subst (Verdicts (requests ++ [ request ]))
           (sym (write_adds_output it ∙ ap (λ n. bytes_out 1 io ++ take n [ byte ]) one_taken))
-          (one_more_verdict requests (bytes_out 1 io) request byte verdicts whole right)) ]
+          (one_more_verdict requests (bytes_out 1 io) request byte verdicts whole right))) ]
 
   pub write_serves : (request : List ℕ) (byte : ℕ)
     → Served io request → IsWhole request → (byte ≡ 1 → IsRight (words request))
@@ -119,3 +120,26 @@ mod _ {io after : List Exchange} where
             ∙ filled have (count_of it.call) old part rest fits (omega (it.at_most, whole))
             ∙ ap (take have old ++◌) starts,
           is)
+
+    -- What the main loop has after a read.
+    pub has_more : (size have count now want : ℕ) (old new : List ℕ)
+      → Served io (take have old) → Wants (take have old) want
+      → (it : Reads 0 size io after) × (take (have + count_of it.call) new ≡ take have old ++ bytes_read it.call)
+        × (result ≡ decode Ok as_error it.call.result)
+      → result ≡ Ok count → now ≡ have + count
+      → Served after (take now new) × (now ≤ have + size) × Wants (take now new) want
+    has_more size have count now want old new before wants (it, fills, is) ok is_now =
+      let counts : count_of it.call ≡ count = counted it.call it.call.result count refl is ok in
+      let place : have + count_of it.call ≡ now = omega (counts, is_now) in
+      let holds : take have old ++ bytes_read it.call ≡ take now new = sym fills ∙ ap (λ n. take n new) place in
+      (subst (Served after) holds (after_read (take have old) it before),
+        omega (it.at_most, place),
+        elim wants [
+          inl first ↦ inl first
+        | inr (total, more, head, is_want) ↦ inr (total, more,
+            subst (λ l. get_elem? (words l) 0 ≡ some total) holds (first_stays (take have old) (bytes_read it.call) total head),
+            is_want) ])
+
+    pub not_nothing : (count : ℕ) → result ≡ Ok count → (count ≡ 0 → ⊥) → (less : ℕ) × (result ≡ Ok (suc less))
+    not_nothing zero ok some_taken = absurd (some_taken refl)
+    not_nothing (suc less) ok some_taken = (less, ok)
