@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.gates.specs use
     Exact, Fits, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step, words
 from native.Decide use ℕ_discrete
-from native.List use drop, get_elem?, length, set, take
+from native.List use drop, get_elem?, length, lengths, set, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
 from std.Option use some
@@ -135,3 +135,34 @@ pub one_more : (numbers : List ℕ) (count number : ℕ) → count < length numb
 one_more [] count number fits = absurd (omega fits)
 one_more (first ∷ rest) zero number fits = refl
 one_more (first ∷ rest) (suc count) number fits = ap (first ∷◌) (one_more rest count number (omega fits))
+
+append_nil : (a : List ℕ) → a ++ [] ≡ a
+append_nil [] = refl
+append_nil (x ∷ a) = ap (x ∷◌) (append_nil a)
+
+append_append : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_append [] _ _ = refl
+append_append (x ∷ a) b c = ap (x ∷◌) (append_append a b c)
+
+-- One step of `read_words`, and its end.
+pub reads_on : (numbers rest after whole : List ℕ) (count next number a b c d size : ℕ)
+  → (take count numbers ++ words rest ≡ whole) × (4 * count + length rest ≡ size) → count < length numbers → next ≡ count + 1
+  → get_elem? rest 0 ≡ some a → get_elem? rest 1 ≡ some b → get_elem? rest 2 ≡ some c → get_elem? rest 3 ≡ some d
+  → number ≡ a + 256 * (b + 256 * (c + 256 * (d + 256 * 0))) → after ≡ drop 4 rest → 4 ≤ length rest
+  → (take next (set numbers count number) ++ words after ≡ whole) × (4 * next + length after ≡ size)
+reads_on numbers rest after whole count next number a b c d size so_far fits is_next is_a is_b is_c is_d is_number is_after enough =
+  let is_suc : next ≡ suc count = omega is_next in
+  let more : words rest ≡ number ∷ words after =
+    words_next rest a b c d is_a is_b is_c is_d
+      ∙ ap (λ n. n ∷ words (drop 4 rest)) (sym is_number) ∙ ap (λ l. number ∷ words l) (sym is_after) in
+  (ap (λ n. take n (set numbers count number) ++ words after) is_suc
+      ∙ ap (◌++ words after) (one_more numbers count number fits)
+      ∙ append_append (take count numbers) [ number ] (words after)
+      ∙ ap (take count numbers ++◌) (sym more)
+      ∙ so_far.0,
+    omega (lengths, ap length is_after, so_far.1, is_next, enough))
+
+pub reads_all : (numbers rest whole : List ℕ) (count : ℕ)
+  → take count numbers ++ words rest ≡ whole → length rest < 4 → take count numbers ≡ whole
+reads_all numbers rest whole count so_far few =
+  sym (append_nil (take count numbers)) ∙ ap (take count numbers ++◌) (sym (words_end rest few)) ∙ so_far

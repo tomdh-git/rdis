@@ -4,8 +4,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 mod Theory
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.gates.crate.needs use check-returns-goal, fits-returns-goal
-from Rattle.gates.crate.proofs.Theory use exact_if_checked, member_at
+from Rattle.gates.crate.needs use
+    check-returns-goal, fits-returns-goal, read_words-loop-rest-preserved-goal, read_words-returns-goal
+from Rattle.gates.crate.proofs.Theory use exact_if_checked, member_at, reads_all, reads_on
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -36,3 +37,20 @@ check-returns known done =
     (known.leads-2.ensures.value known.if-not-leads-2.is)
     (known.painted.ensures.value known.if-not-painted.is)
     (known.painted-2.ensures.value done)
+
+pub read_words-loop-rest-preserved {𝓁} : read_words-loop-rest-preserved-goal {𝓁}
+read_words-loop-rest-preserved known =
+  let was = known.loop-rest.invariant in
+  let enough : 4 ≤ length known.loop-rest.rest.now = omega (known.len.ensures.value, known.loop-rest-test.is) in
+  let next = reads_on known.loop-rest.numbers known.loop-rest.rest.now known.split_at-rest.result.1.now _ known.loop-rest.count
+      known.count.result known.from_le_bytes-number.result _ _ _ _ _ (was.0, was.1)
+      (omega (was.1, was.2, enough, known.requires)) known.count.is
+      known.element-rest.is known.element-rest-2.is known.element-rest-3.is known.element-rest-4.is
+      known.from_le_bytes-number.ensures.value.0 known.split_at-rest.ensures.rest enough in
+  (next.0, next.1, omega (lengths, was.2))
+
+pub read_words-returns {𝓁} : read_words-returns-goal {𝓁}
+read_words-returns known =
+  ap (take known.loop-rest.count) known.end-numbers
+    ∙ reads_all known.loop-rest.numbers known.loop-rest.rest.now _ known.loop-rest.count known.loop-rest.invariant.0
+      (omega (known.len.ensures.value, known.loop-rest-test.is))
