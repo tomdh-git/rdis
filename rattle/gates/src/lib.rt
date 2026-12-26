@@ -8,6 +8,67 @@
 ghost { from native.List use get_elem? as item_at };
 ghost { from std.Option use some };
 
+/// Puts the numbers of a request, whose bytes come lowest first, at the start of `numbers`. Returns how many they are.
+#[total]
+pub fn read_words(bytes: &[u8], numbers: &mut [u32]) -> usize
+    requires { length bytes.now ≤ 4 * length numbers.old }
+    ensures { take result numbers.new ≡ specs.words bytes.now }
+    ensures fits { result ≤ length numbers.new }
+    ensures same_length { length numbers.new ≡ length numbers.old }
+{
+    let mut rest = bytes;
+    let mut count = 0;
+    while rest.len() >= 4 {
+        let number = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+        numbers[count] = number;
+        count += 1;
+        rest = rest.split_at(4).1;
+    }
+    count
+}
+
+/// True only if the gates of the request are exact.
+#[total]
+pub fn answer(request: &[u32]) -> bool
+    ensures { result ≡ true → specs.IsRight request.now }
+{
+    if request.len() < 8 {
+        return false;
+    }
+    let (edges, nodes, gates) = (request[1] as usize, request[2] as usize, request[3] as usize);
+    let (one, two) = (request[4] as usize, request[5] as usize);
+    let (entry, block) = (request[6], request[7]);
+    let body = request.split_at(8).1;
+    if body.len() < edges {
+        return false;
+    }
+    let (from, rest) = body.split_at(edges);
+    if rest.len() < edges {
+        return false;
+    }
+    let (to, rest) = rest.split_at(edges);
+    if rest.len() < gates {
+        return false;
+    }
+    let (gates, rest) = rest.split_at(gates);
+    if rest.len() < nodes {
+        return false;
+    }
+    let (level, rest) = rest.split_at(nodes);
+    if rest.len() < edges {
+        return false;
+    }
+    let (color, rest) = rest.split_at(edges);
+    if rest.len() < one {
+        return false;
+    }
+    let (one, rest) = rest.split_at(one);
+    if rest.len() < two {
+        return false;
+    }
+    check(from, to, entry, block, gates, level, color, one, rest.split_at(two).0)
+}
+
 /// Edge `e` leads from node `from[e]` to node `to[e]`. True only if the gates are exact.
 #[total]
 pub fn check(

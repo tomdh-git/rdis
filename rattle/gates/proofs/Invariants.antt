@@ -1,8 +1,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.gates.crate.given use leads-given, painted-given, rises-given
+from Rattle.gates.crate.given use leads-given, painted-given, rises-given, read_words-given
 from Rattle.gates.specs use Leads, Painted, RisesTo
+use Rattle.gates.specs as specs
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -37,4 +38,13 @@ painted = record {
   loop-edge = λ now.
     Painted now.color.now now.gates.now now.mine now.edge-iterator
     → Painted now.color.now now.gates.now now.mine now.way.now;
+}
+
+abbrev pub read_words {𝓁} : read_words-given {𝓁, _}
+read_words = record {
+  loop-rest = λ now.
+    (take now.count now.numbers.now ++ specs.words now.rest.now ≡ specs.words now.bytes.now)
+    × (4 * now.count + length now.rest.now ≡ length now.bytes.now)
+    × (length now.numbers.now ≡ length now.numbers.old);
+  loop-rest-measure = λ now. length now.rest.now;
 }

@@ -1,11 +1,11 @@
 -- Why the checks are enough. Nothing here is about the program: AnTT alone can check this file.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.gates.specs use
-    Exact, Fits, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step
+    Exact, Fits, Keeps, Leads, Member, Painted, Rises, Takes, Way, start, step, words
 from native.Decide use ℕ_discrete
-from native.List use get_elem?, length
-from std.List use List, [], ◌∷◌
+from native.List use drop, get_elem?, length, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -110,3 +110,28 @@ mod _ {from to : List ℕ} {entry : ℕ} where
         | inl first ↦ elim (fits_each color gates 2 two paint_two it (b.1 it (needed b.0))) [
             inr gate ↦ gate
           | inl second ↦ absurd (let clash : 1 ≡ 2 = one_value color it 1 2 first second in omega clash) ] ])))
+
+pub words_next : (bytes : List ℕ) (a b c d : ℕ)
+  → get_elem? bytes 0 ≡ some a → get_elem? bytes 1 ≡ some b → get_elem? bytes 2 ≡ some c → get_elem? bytes 3 ≡ some d
+  → words bytes ≡ (a + 256 * (b + 256 * (c + 256 * (d + 256 * 0)))) ∷ words (drop 4 bytes)
+words_next [] a b c d is_a is_b is_c is_d = absurd cc
+words_next (_ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+words_next (_ ∷ _ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+words_next (_ ∷ _ ∷ _ ∷ []) a b c d is_a is_b is_c is_d = absurd cc
+words_next (w ∷ x ∷ y ∷ z ∷ rest) a b c d is_a is_b is_c is_d =
+  let one : w ≡ a = cc in let two : x ≡ b = cc in let three : y ≡ c = cc in let four : z ≡ d = cc in
+  cc
+
+pub words_end : (bytes : List ℕ) → length bytes < 4 → words bytes ≡ []
+words_end [] few = refl
+words_end (_ ∷ []) few = refl
+words_end (_ ∷ _ ∷ []) few = refl
+words_end (_ ∷ _ ∷ _ ∷ []) few = refl
+words_end (_ ∷ _ ∷ _ ∷ _ ∷ rest) few = absurd (omega few)
+
+-- Writing one more number after the first `count`.
+pub one_more : (numbers : List ℕ) (count number : ℕ) → count < length numbers
+  → take (suc count) (set numbers count number) ≡ take count numbers ++ [ number ]
+one_more [] count number fits = absurd (omega fits)
+one_more (first ∷ rest) zero number fits = refl
+one_more (first ∷ rest) (suc count) number fits = ap (first ∷◌) (one_more rest count number (omega fits))

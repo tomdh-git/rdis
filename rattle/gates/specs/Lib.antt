@@ -1,7 +1,7 @@
 -- What it means that a list of gates is exactly right, and what the program checks to know it.
 
-from Prim.Native.Nat use suc, ℕ, ◌≤◌
-from native.List use get_elem?
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from native.List use drop, get_elem?, length, take
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use some
@@ -63,3 +63,25 @@ Fits color gates mine e = (get_elem? color e ≡ some mine) ⊎ Member e gates
 abbrev pub Painted : (color gates : List ℕ) (mine : ℕ) (way : List ℕ) → Type 0
 Painted color gates mine [] = Unit {0}
 Painted color gates mine (e ∷ rest) = Fits color gates mine e × Painted color gates mine rest
+
+-- ---- A request, as bytes
+
+-- Four bytes are a number, the lowest byte first. Up to three bytes at the end are left out.
+abbrev pub words : List ℕ → List ℕ
+words [] = []
+words (_ ∷ []) = []
+words (_ ∷ _ ∷ []) = []
+words (_ ∷ _ ∷ _ ∷ []) = []
+words (a ∷ b ∷ c ∷ d ∷ rest) = (a + 256 * (b + 256 * (c + 256 * (d + 256 * 0)))) ∷ words rest
+
+-- A request has eight numbers: the count of all its numbers, of edges, of nodes, of gates and of the edges on each of two
+-- ways, and then the entry and the block. After them come `from`, `to`, the gates, and what only the search has to say.
+-- It is right if its gates are exact.
+abbrev pub IsRight : List ℕ → Type 0
+IsRight request =
+    let body = drop 8 request in
+    (edges : ℕ) × (gates : ℕ) × (entry : ℕ) × (block : ℕ)
+    × (get_elem? request 1 ≡ some edges) × (get_elem? request 3 ≡ some gates)
+    × (get_elem? request 6 ≡ some entry) × (get_elem? request 7 ≡ some block)
+    × (edges + (edges + gates) ≤ length body)
+    × Exact (take edges body) (take edges (drop edges body)) entry block (take gates (drop edges (drop edges body)))

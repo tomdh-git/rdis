@@ -113,6 +113,16 @@ impl Graph {
     }
 }
 
+// What the proven checker reads: see IsRight in rattle/gates/specs/Lib.antt.
+pub fn request(g: &Graph, entry: u32, block: u32, c: &Certificate) -> Vec<u8> {
+    let parts: [&[u32]; 7] = [&g.from, &g.to, &c.gates, &c.level, &c.color, &c.one, &c.two];
+    let total = 8 + parts.iter().map(|p| p.len()).sum::<usize>();
+    let head = [total as u32, g.from.len() as u32, c.level.len() as u32, c.gates.len() as u32, c.one.len() as u32, c.two.len() as u32, entry, block];
+    let mut bytes = Vec::with_capacity(total * 4);
+    for n in head.iter().chain(parts.into_iter().flatten()) { bytes.extend_from_slice(&n.to_le_bytes()); }
+    bytes
+}
+
 // The proven checker's `check`, in Rust: for tests, and to compare the two.
 pub fn check(g: &Graph, entry: u32, block: u32, c: &Certificate) -> bool {
     let level = |v: u32| c.level.get(v as usize).copied();
