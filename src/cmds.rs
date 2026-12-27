@@ -163,13 +163,13 @@ pub fn gates_of(ctx: &Ctx, s: &crate::sym::Sum, ip: u32) -> Value {
     let _ = ctx;
     let blk = match s.cfg.block_of(ip) { Some(b) => b.start, None => return json!({"error": "ip not in function"}) };
     if !s.cfg.reach_without(blk, None, None) { return json!({"reachable": false, "note": "block not reachable from the entry in this CFG (behind an unresolved indirect jump or dead)"}); }
-    let g = s.cfg.gates(blk);
+    let (g, checked) = s.cfg.checked_gates(blk);
     let items: Vec<Value> = g.iter().map(|(bs, ei)| {
         let b = &s.cfg.blocks[bs];
         let e = &b.succ[*ei];
         json!({"branch_ip": hx(b.term_ip), "edge": format!("{:?}", e.kind), "must_hold": edge_cond(s, b.term_ip, e.kind, &e.case), "exact_flags": s.conds.get(&b.term_ip).map_or(true, |c| c.exact), "trust": "derived(necessary edge: removing it disconnects the block)"})
     }).collect();
-    json!({"reachable": true, "block": hx(blk), "gates": items})
+    json!({"reachable": true, "block": hx(blk), "gates": items, "checked": checked.text()})
 }
 
 pub fn cmd_gates(ctx: &mut Ctx, a: &Args) -> Result<Value, String> {

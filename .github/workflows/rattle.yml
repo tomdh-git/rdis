@@ -6,7 +6,7 @@ name: Rattle
 on:
   push:
     branches: [rattle]
-    paths: ["rattle/**", ".github/workflows/rattle.yml"]
+    paths: ["rattle/**", "src/**", "Cargo.*", ".github/workflows/rattle.yml"]
   workflow_dispatch:
 
 permissions:
@@ -53,6 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - working-directory: rattle/windows
+        run: cargo test --release
+      - name: Test rdis with the checker inside
         run: cargo test --release
 
   find:
@@ -158,6 +160,8 @@ jobs:
           gzip -9nc out/checker | base64 -w0 > out/checker.txt
           wc -c out/checker out/checker.txt
           bash rattle/ci/report.sh out/checker.txt file 90000
+      - name: The checker in rdis is the one proved here
+        run: cmp out/checker rattle/checker/checker.elf
       - name: Goals of gates
         if: ${{ failure() && steps.core.conclusion == 'failure' }}
         run: |

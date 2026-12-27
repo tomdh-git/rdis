@@ -141,10 +141,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rattle-windows"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+]
+
+[[package]]
 name = "rdis"
 version = "0.1.0"
 dependencies = [
  "iced-x86",
+ "rattle-windows",
  "rusqlite",
  "serde_json",
 ]

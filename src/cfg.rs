@@ -8,6 +8,8 @@
 mod dom;
 #[path = "certify.rs"]
 mod certify;
+#[path = "proven.rs"]
+pub mod proven;
 
 use crate::Ctx;
 use iced_x86::{ConditionCode, FlowControl, Instruction, Mnemonic, OpKind, Register};
@@ -82,7 +84,24 @@ impl Cfg {
     pub fn gates(&self, b: u32) -> Vec<(u32, usize)> {
         let f = self.flow();
         let Some(t) = f.index(b) else { return vec![] };
-        let mut out: Vec<(u32, usize)> = f.dom.cut_edges(t).filter_map(|e| {
+        self.branches(f, f.dom.cut_edges(t))
+    }
+
+    // The same, but found together with evidence that the proven checker looks at. If it can't, these are the gates from `gates`.
+    pub fn checked_gates(&self, b: u32) -> (Vec<(u32, usize)>, proven::Verdict) {
+        let f = self.flow();
+        let (Some(t), Some(entry)) = (f.index(b), f.index(self.begin)) else { return (self.gates(b), proven::Verdict::Unchecked("no such block".into())) };
+        let g = f.graph.get_or_init(|| certify::Graph::new(f.starts.len(), &f.pairs));
+        let Some(c) = g.certify(entry, t) else { return (vec![], proven::Verdict::Unchecked("the block can't be reached".into())) };
+        match proven::check(&certify::request(g, entry, t, &c)) {
+            proven::Verdict::Proven => (self.branches(f, c.gates.iter().map(|e| *e as usize)), proven::Verdict::Proven),
+            other => (self.gates(b), other),
+        }
+    }
+
+    // Only the edges where a branch decides, in order.
+    fn branches(&self, f: &Flow, edges: impl Iterator<Item = usize>) -> Vec<(u32, usize)> {
+        let mut out: Vec<(u32, usize)> = edges.filter_map(|e| {
             let (from, i) = f.edges[e];
             let start = f.starts[from as usize];
             (self.blocks[&start].succ.len() >= 2).then_some((start, i as usize))
@@ -105,13 +124,13 @@ impl Cfg {
             }
             let entry = starts.binary_search(&self.begin).ok().map(|i| i as u32);
             let dom = dom::Dom::new(starts.len(), entry, &pairs);
-            Flow { starts, edges, dom }
+            Flow { starts, edges, dom, pairs, graph: Default::default() }
         })
     }
 }
 
 // The graph with blocks numbered in address order. `edges[e]` is (block number, index into its `succ`) of the dominator tree's edge `e`.
-struct Flow { starts: Vec<u32>, edges: Vec<(u32, u32)>, dom: dom::Dom }
+struct Flow { starts: Vec<u32>, edges: Vec<(u32, u32)>, dom: dom::Dom, pairs: Vec<(u32, u32)>, graph: std::cell::OnceCell<certify::Graph> }
 
 impl Flow {
     fn index(&self, start: u32) -> Option<u32> { self.starts.binary_search(&start).ok().map(|i| i as u32) }
@@ -450,7 +469,7 @@ mod tests {
             // the entry need not be the lowest block: chained fragments may lie below it
             let c = graph(if r(4) == 0 { r(n) * 16 } else { 0 }, succ);
             for b in 0..n {
-                assert_eq!(c.gates(b * 16), slow_gates(&c, b * 16));
+                assert_eq!(c.gates(b * 16), slow_gates(&c, b * 16)); let (found, verdict) = c.checked_gates(b * 16); assert_eq!(found, slow_gates(&c, b * 16)); assert_ne!(verdict, proven::Verdict::Refused);
                 for a in 0..n { assert_eq!(c.dominates(a * 16, b * 16), slow_dominates(&c, a * 16, b * 16)); }
             }
         }

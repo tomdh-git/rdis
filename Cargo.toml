@@ -8,5 +8,8 @@ iced-x86 = "1.21"
 serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+rattle-windows = { path = "rattle/windows" }
+
 [profile.release]
 opt-level = 3

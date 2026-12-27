@@ -123,7 +123,8 @@ pub fn request(g: &Graph, entry: u32, block: u32, c: &Certificate) -> Vec<u8> {
     bytes
 }
 
-// The proven checker's `check`, in Rust: for tests, and to compare the two.
+// The proven checker's `check`, in Rust, to compare the two in tests.
+#[cfg(test)]
 pub fn check(g: &Graph, entry: u32, block: u32, c: &Certificate) -> bool {
     let level = |v: u32| c.level.get(v as usize).copied();
     let gate_at = |l: u32| c.gates.get(l as usize).copied();
@@ -152,6 +153,34 @@ mod tests {
         seen
     }
 
+    // The Rattle program gives the same answer.
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn agree(g: &Graph, entry: u32, block: u32, c: &Certificate) {
+        use super::super::proven::{check as ask, Verdict};
+        let want = if check(g, entry, block, c) { Verdict::Proven } else { Verdict::Refused };
+        assert_eq!(ask(&request(g, entry, block, c)), want, "{c:?}");
+    }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    fn agree(_: &Graph, _: u32, _: u32, _: &Certificate) {}
+
+    #[test]
+    fn a_large_graph_and_one_too_large() {
+        use super::super::proven::{check as ask, Verdict};
+        // a chain of diamonds, whose joining edges are all gates
+        let chain = |k: u32| (0..k).flat_map(|i| { let v = i * 4; [(v, v + 1), (v, v + 2), (v + 1, v + 3), (v + 2, v + 3), (v + 3, v + 4)] }).collect::<Vec<_>>();
+        for k in [5000, 20000] {
+            let edges = chain(k);
+            let g = Graph::new(k as usize * 4 + 1, &edges);
+            let c = g.certify(0, k * 4).unwrap();
+            assert_eq!(c.gates.len(), k as usize);
+            assert!(check(&g, 0, k * 4, &c));
+            let start = std::time::Instant::now();
+            let verdict = ask(&request(&g, 0, k * 4, &c));
+            eprintln!("{} edges: {verdict:?} in {:?}", edges.len(), start.elapsed());
+            if k == 20000 { assert!(matches!(verdict, Verdict::Unchecked(_))); } else if cfg!(all(windows, target_arch = "x86_64")) { assert_eq!(verdict, Verdict::Proven); }
+        }
+    }
+
     #[test]
     fn certificates_are_exact_and_changes_are_refused() {
         let mut x = 0x2545_F491_4F6C_DD1Du64;
@@ -171,6 +200,7 @@ mod tests {
                 let Some(mut c) = c else { continue };
                 asked += 1;
                 assert!(check(&g, entry, b, &c), "{edges:?} {entry} {b} {c:?}");
+                agree(&g, entry, b, &c);
                 let want: Vec<u32> = (0..edges.len()).filter(|e| !without[*e][b as usize]).map(|e| e as u32).collect();
                 let mut got = c.gates.clone(); got.sort();
                 assert_eq!(got, want);
@@ -182,6 +212,7 @@ mod tests {
                     3 => { if edges.is_empty() { continue; } let i = r(edges.len() as u32) as usize; c.color[i] = r(3); }
                     _ => { if c.one.is_empty() { continue; } let i = r(c.one.len() as u32) as usize; c.one[i] = r(edges.len() as u32); }
                 }
+                agree(&g, entry, b, &c);
                 if check(&g, entry, b, &c) { kept += 1; let mut got = c.gates.clone(); got.sort(); assert_eq!(got, want); } else { refused += 1; }
             }
         }
